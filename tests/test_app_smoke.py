@@ -204,3 +204,23 @@ def test_switching_profile_on_any_page_finds_a_page(page, profile, fake_data_dir
     at.switch_page(page).run()
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
+
+
+def test_new_income_year_prefills_the_latest_salary_and_says_it_is_unsaved(fake_data_dir):
+    """2024 has rows for 2023 only: the grid carries the last salary, and nothing
+    claims the months are entered before a save."""
+    (fake_data_dir / "income.csv").write_text(
+        "profile,year,month,salary,bonus,other,job_change\nrv,2023,1,100000,0,0,0\nrv,2023,12,150000,90000,0,0\n")
+    at = AppTest.from_file(str(REPO_ROOT / "views/income.py"), default_timeout=20)
+    at.query_params["profile"] = "rv"
+    at.run()
+    at.selectbox[0].set_value(2024).run()
+    text = " ".join(m.value for m in at.markdown)
+    assert not at.exception, at.exception
+    assert "isn't saved yet" in text and "of 12 months entered" not in text
+    assert set(at.session_state["inc_rv_2024_grid"]["salary"]) == {150000}
+
+
+def test_last_entry_names_a_page_that_exists():
+    import ui
+    assert set(ui.FILE_PAGES.values()) <= {"Income", "Budget", "Investments"}

@@ -38,7 +38,7 @@ from models import Profile
 BUDGET_COLUMNS = [
     "year", "age", "total_income", "yoy", "job_change", "needs", "wants", "investment",
     "monthly_needs", "monthly_wants", "monthly_investment",
-    "invested_this_year", "cumulative_invested", "is_projected",
+    "cumulative_invested", "is_projected",
 ]
 
 
@@ -121,7 +121,6 @@ def budget_series(profile: Profile, income: pd.DataFrame, today: dt.date | None 
                 "monthly_needs": round(amt["needs"] / 12),
                 "monthly_wants": round(amt["wants"] / 12),
                 "monthly_investment": round(amt["investment"] / 12),
-                "invested_this_year": round(amt["investment"]),
                 "cumulative_invested": round(cumulative),
                 "is_projected": projected,
             }
@@ -323,6 +322,16 @@ def emergency_fund_actual(adjustments: pd.DataFrame, profile_key: str) -> float:
         (adjustments["profile"] == profile_key) & (adjustments["field"] == "emergency_fund")
     ]
     return float(rows.iloc[0]["value"]) if not rows.empty else 0.0
+
+
+def current_salary(income: pd.DataFrame, profile_key: str, year: int) -> float:
+    """The last monthly salary entered in ``year``, ``0.0`` if there is none.
+
+    What a new year starts from: a mid-year raise would be diluted by the
+    year's average."""
+    rows = income[(income["profile"] == profile_key) & (income["year"] == year)
+                  & (income["salary"] > 0)]
+    return float(rows.sort_values("month").iloc[-1]["salary"]) if not rows.empty else 0.0
 
 
 def elapsed_year_fraction(today: dt.date | None = None) -> float:

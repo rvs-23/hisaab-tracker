@@ -1,5 +1,4 @@
 import pandas as pd, pytest, storage
-from pathlib import Path
 
 
 def test_save_raises_when_the_audit_record_cannot_be_written(tmp_path, monkeypatch):
@@ -111,7 +110,7 @@ def test_last_entry_is_per_person_and_counts_adjustments(tmp_path):
     assert audit.last_entry(tmp_path, "cheeni")[1] == "adjustments.csv"
     assert audit.last_entry(tmp_path, "nobody") is None
     assert ui.last_entry_text(tmp_path, ["cheeni"], today=dt.date(2026, 10, 23)) == (
-        "Last entry 20 Oct 2026 (Adjustments), 3 days ago")
+        "Last entry 20 Oct 2026 (Investments), 3 days ago")
     assert ui.last_entry_text(tmp_path, ["rv", "cheeni"], today=dt.date(2026, 10, 23)).startswith(
         "Last entry 20 Oct")  # household: the newest of anyone's
     assert ui.last_entry_text(tmp_path / "missing", ["rv"]) == ""

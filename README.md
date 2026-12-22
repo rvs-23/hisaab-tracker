@@ -19,7 +19,8 @@ uv run streamlit run app.py   # http://localhost:8501/?profile=rv
 uv run pytest                 # tests
 ```
 
-Python ≥ 3.14. `app.py` is the entry point; pages are wired with `st.navigation`.
+Python 3.14 (pinned in `.python-version`; the locked `pyarrow` has no 3.15 build).
+The app listens on `localhost` only (`.streamlit/config.toml`). `app.py` is the entry point; pages are wired with `st.navigation`.
 
 ## Data
 
@@ -31,9 +32,9 @@ committed), re-read from disk on every render. No database, no caching.
 | `config.yaml` | `categories`, optional `expected_return_pct` | hand |
 | `profiles/<key>.yaml` | `name, birth_year, forward_increment_pct, default_target` | hand |
 | `income.csv` | monthly `salary / bonus / other`, `job_change` flag | Income page |
-| `contributions.csv` | what was invested, per year and category, with `notes` (shown as Details) and `last_change` | Investments page, importer |
+| `contributions.csv` | what was invested, per year and category, with `notes`, `last_change` and the hidden `details` record | Investments page, importer |
 | `targets.csv` | per-year target-allocation overrides | Budget page |
-| `adjustments.csv` | `opening_corpus`, `emergency_fund` per person | Dashboard, Investments |
+| `adjustments.csv` | `opening_corpus`, `emergency_fund` per person | Investments |
 | `changes.jsonl` | append-only audit log of every save | every save |
 
 The minimum to start is `config.yaml` + one profile; scaffold both with
@@ -49,8 +50,8 @@ also check whether the data on disk changed since you opened them (say, from
 another tab). If it did, they reload instead of overwriting.
 
 **Zerodha import:** `uv run python scripts/import_tradebook.py <tradebook.csv>
---profile <key> --year <year>` collapses one year of fills into a single net
-(buys − sells) contribution row. It uses the same validation and audit path.
+--profile <key> --year <year>` collapses one year of fills into one net
+(buys − sells) contribution row per category. It uses the same validation and audit path.
 Add `--dry-run` to preview or `--replace` to overwrite an existing row.
 
 **Zerodha summary:** `uv run python scripts/zerodha_summary.py <tradebook.csv>...`
@@ -76,7 +77,7 @@ anyone) last saved data, from `changes.jsonl`.
 | Page | Question it answers | Writes |
 |---|---|---|
 | **Dashboard** | Where am I overall? What's needed to be on plan by December, tiles, the year-on-year journey, your mix vs the plan, health nudges | nothing |
-| **Income** | What did I earn? 12-month grid per year; a new year pre-fills last year's salary | `income.csv` |
+| **Income** | What did I earn? 12-month grid per year; a new year pre-fills last year's latest salary | `income.csv` |
 | **Budget** | How does income split, and where should the investment go? | `targets.csv` (allocation editor) |
 | **Investments** | Record what went in; how does it compare with the plan? | `contributions.csv`, emergency fund held, opening corpus |
 | **House fund** (household) | At this pace, what's our corpus each year (2024–2034)? What must we invest monthly for a down payment of ₹X Cr in Y years? | nothing (live inputs) |

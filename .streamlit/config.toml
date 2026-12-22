@@ -1,10 +1,24 @@
+# Personal finance data with no login, so listen on this Mac only. Streamlit's
+# default is every network interface, i.e. anyone on the same Wi-Fi.
+[server]
+address = "localhost"
+
+[browser]
+gatherUsageStats = false
+
+# Hides the Deploy button; this app is local only.
+[client]
+toolbarMode = "minimal"
+
 # Grayscale base only. Streamlit's theme is static per app, but the accents are
 # per *person* (config.PROFILE_ACCENTS) — so native widgets (buttons, checkboxes,
 # focus rings) stay a neutral slate and only charts/tiles carry the identity.
+# The font is set here, not in CSS: the theme's font wins over injected rules,
+# and only the theme reaches the table editors.
 [theme]
 base = "light"
 primaryColor = "#475569"
 backgroundColor = "#ffffff"
 secondaryBackgroundColor = "#f4f4f4"
 textColor = "#1f1f1f"
-font = "sans-serif"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap, sans-serif"

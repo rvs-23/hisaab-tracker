@@ -26,7 +26,6 @@ STRIP_TEXT = GRAPHITE
 SAND = "#dfe4e8"  # neutral income bar
 NEEDS = "#b9c0c7"  # the "needs" slice of the budget split
 CHART_TEXT = "#6b7280"  # muted grey for in-chart labels (YoY growth etc.)
-MARKER = "#64748b"  # slate chart markers (job-change triangle)
 FONT = "Inter"
 
 # Per-person accent pair: (primary = actuals/current, secondary = planned/
@@ -107,6 +106,11 @@ CATEGORY_LABELS = {
     "aif": "AIF",
     "gold_metals": "Gold",
     "debt_funds": "Mutual funds (arbitrage / debt)",
+}
+# Column heads for the allocation plan, where every category sits side by side.
+CATEGORY_SHORT = {
+    "us_market": "US", "indian_stocks": "Stocks", "mfs": "MF eq", "fixed_deposit": "FD",
+    "gold_metals": "Gold", "debt_funds": "MF debt",
 }
 
 # Mutual funds that hold safe money rather than shares (2026-11-02). The

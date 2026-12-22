@@ -140,6 +140,7 @@ def validate_adjustments(df: pd.DataFrame, profiles: list[Profile]) -> None:
     bad_field = set(df["field"].dropna()) - ALLOWED_ADJUSTMENTS
     if bad_field:
         raise ValueError(f"adjustments.csv has unknown fields: {sorted(bad_field)}")
+    _check_required(df, ADJUSTMENTS_COLUMNS, "adjustments.csv")
     _check_numeric(df, ["value"], "adjustments.csv")
     _check_non_negative(df, ["value"], "adjustments.csv")
     _check_no_duplicates(df, ["profile", "field"], "adjustments.csv")

@@ -32,21 +32,21 @@ default_rate = 10.0 if d.config.expected_return_pct is None else d.config.expect
 
 section("Assumptions")
 c = st.columns(5)
-monthly = c[0].number_input("Combined monthly investment (₹)", 0, None,
+monthly = c[0].number_input("Invest a month (₹)", 0, None,
                             int(round(default_monthly, -3)), 5_000, key="hf_monthly",
-                            help=f"Default: the plan's {today.year} investment goal for both of you "
+                            help=f"Both of you combined. Default: the plan's {today.year} investment goal for both of you "
                                  f"(without {left_out}), divided by 12. What you actually "
                                  f"invest this year works out to {inr_short(actual_monthly)} a month.")
-c[0].caption(f"= {inr_short(monthly)} a month; actual {inr_short(actual_monthly)}")
+c[0].caption(f"= {inr_short(monthly)}; actual {inr_short(actual_monthly)}")
 growth = c[1].number_input("It grows (% a year)", 0.0, 50.0, HOUSE_FUND_GROWTH_PCT, 1.0,
-                           key="hf_growth", help="How much more you invest each year as income rises.")
-rate = c[2].number_input("Return (% a year)", 0.0, 30.0, float(default_rate), 0.5, key="hf_rate",
+                           key="hf_growth", format="%g", help="How much more you invest each year as income rises.")
+rate = c[2].number_input("Return (% a year)", 0.0, 30.0, float(default_rate), 0.5, key="hf_rate", format="%g",
                          help="Growth on everything invested.")
 inflation = c[3].number_input("Inflation (% a year)", 0.0, 20.0, HOUSE_FUND_INFLATION_PCT, 0.5,
-                              key="hf_inflation",
+                              key="hf_inflation", format="%g",
                               help="Taken off to show each year in today's money: what it would "
                                    "buy at today's prices.")
-keep = c[4].number_input("Keep invested (%)", 0.0, 90.0, HOUSE_FUND_KEEP_PCT, 5.0, key="hf_keep",
+keep = c[4].number_input("Keep invested (%)", 0.0, 90.0, HOUSE_FUND_KEEP_PCT, 5.0, key="hf_keep", format="%g",
                          help="The share of the corpus left invested after buying. The realistic "
                               "down payment is the rest.")
 usable = 1 - keep / 100
@@ -103,7 +103,7 @@ with st.container(border=True):
                 f"{rate:g}% return, {inflation:g}% inflation, {keep:g}% kept invested.</div>", unsafe_allow_html=True)
     r = st.columns(2)
     target_cr = r[0].number_input("Down payment (₹ Cr, today's prices)", 0.0, 50.0, 1.5, 0.1,
-                                  key="hf_target",
+                                  key="hf_target", format="%g",
                                   help="In today's prices. It's grown by the inflation above to the "
                                        "buying year, since house prices rise too.")
     years_out = r[1].number_input("In how many years", 1, 30, 5, 1, key="hf_years_out")
@@ -118,8 +118,9 @@ with st.container(border=True):
     gap = target - at_pace
 
     # One answer up top, the two numbers behind it underneath.
-    vs_now = (f"{inr_short(need - monthly)} more than the {inr_short(monthly)} you invest now"
-              if need > monthly else f"less than the {inr_short(monthly)} you invest now")
+    # Against what's really going in, not the assumption typed above.
+    vs_now = (f"{inr_short(need - actual_monthly)} more than the {inr_short(actual_monthly)} you actually invest"
+              if need > actual_monthly else f"covered by the {inr_short(actual_monthly)} you actually invest")
     pace_line = f"{inr_short(gap)} short" if gap > 0 else f"{inr_short(-gap)} to spare"
     fact = ("<div><div style='font-size:{l};color:var(--muted);text-transform:uppercase;"
             "letter-spacing:.05em'>{label}</div><div style='font-size:{v};font-weight:700'>{value}</div>"
@@ -136,8 +137,8 @@ with st.container(border=True):
                       value=inr_short(target),
                       sub=f"₹{target_cr:g} Cr today, grown {inflation:g}% a year; a "
                           f"{inr_short(corpus_needed)} corpus keeps {keep:g}% invested")
-        + fact.format(l=FS_LABEL, v=FS_VALUE, c=FS_CAPTION, label="Realistic down payment at this pace",
-                      value=inr_short(at_pace), sub=pace_line)
+        + fact.format(l=FS_LABEL, v=FS_VALUE, c=FS_CAPTION, label=f"At {inr_short(monthly)} a month",
+                      value=inr_short(at_pace), sub=f"realistic down payment, {pace_line}")
         + "</div>",
         unsafe_allow_html=True,
     )

@@ -6,14 +6,14 @@ import compute
 import storage
 from config import INCOME_COMPONENTS as COMPONENTS
 from ui import (
-    CHART_TEXT, MARKER, accent_primary, accent_secondary, edit_card, flash,
+    CHART_TEXT, FS_CAPTION, accent_primary, edit_card, flash,
     inr_axis, inr_short, load_all, page_header, resync, save_failed, saved,
     section, style_fig, year_picker,
 )
 
 d = load_all()
 active = page_header("Income", d.profiles, d.root)
-PRIMARY, SECONDARY = accent_primary(), accent_secondary()  # per-person colours
+PRIMARY = accent_primary()  # per-person colour
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 ss = st.session_state
@@ -28,20 +28,15 @@ if not visible.empty:
     f.add_bar(x=yr, y=totals, name="Income", marker_color=PRIMARY)
     # YoY income growth above each bar, so the raise is visible at a glance.
     growth = ["" if pd.isna(v) else f"{v:+.0f}%" for v in totals.pct_change() * 100]
+    # A job change is named next to the raise it explains.
+    jc = visible.groupby("year")["job_change"].max()
+    growth = [" · ".join(filter(None, [g, "job change" if jc.loc[y] > 0 else ""]))
+              for g, y in zip(growth, totals.index)]
     f.add_trace(go.Scatter(
         x=yr, y=totals, mode="text", text=growth, textposition="top center",
         textfont=dict(size=11, color=CHART_TEXT), showlegend=False, hoverinfo="skip",
         cliponaxis=False))
-    # Mark job-change years with a marker above the bar.
-    jc = visible.groupby("year")["job_change"].max()
-    jc_years = [int(y) for y in jc.index if jc.loc[y] > 0]
-    if jc_years:
-        f.add_trace(go.Scatter(
-            x=[str(y) for y in jc_years], y=[totals[y] for y in jc_years],
-            mode="markers", name="Job change",
-            marker=dict(symbol="triangle-down", size=10, color=MARKER, line=dict(width=1, color="white")),
-            hovertext="Job change", hoverinfo="text+x"))
-    f.update_layout(xaxis=dict(type="category"))
+    f.update_layout(xaxis=dict(type="category"), showlegend=False)
     inr_axis(f, totals.max())
     style_fig(f, height=280)
     st.plotly_chart(f, width="stretch", config={"displayModeBar": False})
@@ -82,14 +77,13 @@ def fresh_grid(yr):
     for component in COMPONENTS:
         grid[component] = 0
     mine = d.income[(d.income["profile"] == active.key) & (d.income["year"] == yr)]
-    prev = d.income[(d.income["profile"] == active.key) & (d.income["year"] == yr - 1)]
     if not mine.empty:
         for _, r in mine.iterrows():
             grid.loc[int(r["month"]) - 1, COMPONENTS] = [r[c] for c in COMPONENTS]
-    elif not prev.empty and prev["salary"].sum():
-        # New year: carry only last year's salary — a bonus or one-off "other"
+    else:
+        # New year: carry only the latest salary — a bonus or one-off "other"
         # isn't a recurring monthly amount.
-        grid["salary"] = round(prev["salary"].sum() / 12)
+        grid["salary"] = round(compute.current_salary(d.income, active.key, yr - 1))
     grid["Total"] = grid[COMPONENTS].sum(axis=1)
     return grid
 
@@ -103,7 +97,7 @@ with edit_card(f"Enter {year}"):
         ss[skey] = rows_sig(disk_rows(year))  # what disk held when this grid opened
 
     edited = st.data_editor(
-        ss[gkey], num_rows="fixed", hide_index=True, width="stretch",
+        ss[gkey], num_rows="fixed", hide_index=True, width="stretch", height="content",
         key=f"{base}_{ss[vkey]}",
         column_config={
             "Month": st.column_config.TextColumn("Month", disabled=True),
@@ -131,12 +125,17 @@ with edit_card(f"Enter {year}"):
     # An untouched, all-zero grid for a year with nothing saved isn't a change.
     blank_new = disk_rows(year).empty and not edited[COMPONENTS].fillna(0).to_numpy().any()
     pending = not blank_new and rows_sig(preview) != rows_sig(disk_rows(year))
-    if pending:
-        st.markdown(f"<div style='color:{PRIMARY};font-weight:600;font-size:.82rem'>"
+    prefilled = pending and disk_rows(year).empty
+    if prefilled:
+        st.markdown(f"<div style='color:{PRIMARY};font-weight:600;font-size:{FS_CAPTION}'>"
+                    f"● {year} isn't saved yet. Salary is pre-filled from {year - 1}'s last month; "
+                    "adjust it, then Save.</div>", unsafe_allow_html=True)
+    elif pending:
+        st.markdown(f"<div style='color:{PRIMARY};font-weight:600;font-size:{FS_CAPTION}'>"
                     "● Unsaved changes. Press Enter to commit the cell, then Save.</div>",
                     unsafe_allow_html=True)
     else:
-        st.markdown("<div style='color:var(--muted);font-size:.82rem'>"
+        st.markdown(f"<div style='color:var(--muted);font-size:{FS_CAPTION}'>"
                     "✓ In sync with saved data. Nothing to save.</div>",
                     unsafe_allow_html=True)
 
@@ -175,7 +174,7 @@ with edit_card(f"Enter {year}"):
             except Exception as exc:
                 save_failed(exc, reset_keys=(gkey, skey))
     b3.markdown(
-        f"<div style='padding-top:.4rem;color:var(--muted)'>{filled} of 12 months entered &nbsp;·&nbsp; "
+        f"<div style='padding-top:.4rem;color:var(--muted)'>{filled} of 12 months {'filled in' if pending else 'entered'} &nbsp;·&nbsp; "
         f"<b style='color:var(--text)'>{inr_short(total)}</b> for {year} ({delta})</div>",
         unsafe_allow_html=True,
     )

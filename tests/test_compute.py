@@ -674,3 +674,11 @@ def test_corpus_vintage_ignores_zero_income_years():
 def test_monthly_pace_is_not_inflated_in_early_january(rv):
     contrib = pd.DataFrame([{"year": 2027, "profile": "rv", "category": "mfs", "amount": 60_000, "notes": None}])
     assert compute.monthly_pace([rv], contrib, dt.date(2027, 1, 2)) == pytest.approx(60_000)
+
+
+def test_current_salary_is_the_latest_month_not_the_average():
+    """A new year starts from today's salary; an average dilutes a mid-year raise."""
+    income = pd.DataFrame([{"profile": "rv", "year": 2026, "month": m, "salary": s, "bonus": 0, "other": 0,
+                            "job_change": 0} for m, s in ((12, 688_000), (1, 423_076), (8, 538_460))])
+    assert compute.current_salary(income, "rv", 2026) == 688_000
+    assert compute.current_salary(income, "rv", 2025) == 0

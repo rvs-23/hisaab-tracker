@@ -10,7 +10,7 @@ from audit import row_last_changed
 from config import EMERGENCY_FUND_MONTHS
 from ui import (
     GRID, ON_TRACK_PCT, accent_primary, accent_secondary, chart_title, edit_card,
-    inr_axis, inr_short, load_all, metric_tile, page_header,
+    inr_axis, inr_short, load_all, metric_tile, page_header, planned_fill,
     pretty_category, save_failed, saved, section, seed_slice_sig, slice_sig,
     stale_since_open, style_fig, year_picker,
 )
@@ -24,6 +24,7 @@ if d.income[d.income["profile"] == active.key].empty:
     st.info("No data yet. Add income first.")
     st.stop()
 year = year_picker(compute.selectable_years(d.income, d.contributions, active.key))
+
 
 def contrib_slice(df):
     """This person's rows for the picked year, from ``df``."""
@@ -47,8 +48,8 @@ with edit_card(f"Record what you invested in {year}"):
     # the fresh read at save time.
     text_cols = ["notes", "last_change", "details"]
     mine[text_cols] = mine[text_cols].astype("string")
-    # Read-only, from the audit log; never saved (the save keeps CONTRIB_COLUMNS only).
-    # Read-only, from the plan: this year's goal for each instrument.
+    # Two read-only columns, never saved (the save keeps CONTRIB_COLUMNS only):
+    # this year's goal from the plan, and the last change from the audit log.
     goal = compute.expected_contributions(active, d.income, d.targets, year)
     mine["target"] = [round(goal.get(c, 0.0)) for c in mine["category"]]
     stamps = row_last_changed(d.root, "contributions.csv", ["profile", "year", "category"])
@@ -64,7 +65,8 @@ with edit_card(f"Record what you invested in {year}"):
         column_order=["category", "amount", "target", "updated", "last_change", "notes"],
         column_config={
             "category": st.column_config.SelectboxColumn(
-                "Category", options=d.config.categories, format_func=pretty_category, required=True),
+                "Category", options=d.config.categories, format_func=pretty_category, required=True,
+                width=190),
             "amount": st.column_config.NumberColumn("Amount (₹)", required=True, format="localized"),
             "target": st.column_config.NumberColumn(
                 "Target (₹)", disabled=True, format="localized",
@@ -75,10 +77,10 @@ with edit_card(f"Record what you invested in {year}"):
                 help="When this row's amount last changed, from the audit log. Blank "
                      "for rows entered before the log existed."),
             "last_change": st.column_config.TextColumn(
-                "What changed", help="The latest update, e.g. '+60k SIP in Oct'. "
+                "What changed", width="medium", help="The latest update, e.g. '+60k SIP in Oct'. "
                                      "Overwrite it each time you change the amount."),
             "notes": st.column_config.TextColumn(
-                "Notes", help="What this amount holds: funds, stocks, accounts."),
+                "Notes", width="large", help="What this amount holds: funds, stocks, accounts."),
         },
     )
     if st.button("Save contributions", key=f"save_contrib_{active.key}_{year}", type="primary"):
@@ -114,21 +116,22 @@ asc = pva.sort_values("shortfall", ascending=False)
 f = go.Figure()
 labels = [pretty_category(x) for x in asc["category"]]
 gap = [f"{'over' if v >= 0 else 'short'} by {inr_short(abs(v))}" for v in asc["shortfall"]]
-f.add_bar(y=labels, x=asc["expected"], name="Planned", orientation="h", marker_color=SECONDARY,
+f.add_bar(y=labels, x=asc["expected"], name="Planned", orientation="h", marker_color=planned_fill(),
           text=[inr_short(v) for v in asc["expected"]], textposition="outside")
 f.add_bar(y=labels, x=asc["actual"], name="Actual", orientation="h", marker_color=PRIMARY,
           text=[inr_short(v) for v in asc["actual"]], textposition="outside",
           customdata=gap, hovertemplate="%{y}: %{text} (%{customdata})<extra></extra>")
 f.update_traces(cliponaxis=False)
-f.update_layout(barmode="group")
+f.update_layout(barmode="group", legend_traceorder="reversed")  # the bars' order, top to bottom
 # Headroom so the outside labels on the longest bar stay inside the plot.
-inr_axis(f, 1.15 * max(asc["expected"].max(), asc["actual"].max()), axis="x", minor=4)
+top = max(asc["expected"].max(), asc["actual"].max(), 1)
+inr_axis(f, 1.15 * top, axis="x", minor=4)
 style_fig(f)
-f.update_xaxes(showgrid=True, gridcolor=GRID)
+f.update_xaxes(showgrid=True, gridcolor=GRID, range=[0, 1.2 * top])
 f.update_yaxes(showgrid=False)
 st.plotly_chart(f, width="stretch", config={"displayModeBar": False})
 
-ef_sub = f"Needs + investment budget for the last {EMERGENCY_FUND_MONTHS} months"
+ef_sub = f"your needs + investment budget for the last {EMERGENCY_FUND_MONTHS} months"
 ef_actual = compute.emergency_fund_actual(d.adjustments, active.key)
 
 goal_pct = compute.pct_goal_achieved(pva)
@@ -173,10 +176,6 @@ if is_current:
                 saved()
             except Exception as exc:
                 save_failed(exc)
-st.write("")
-
-st.caption(f"The emergency-fund goal above is {EMERGENCY_FUND_MONTHS} months of your budgeted needs plus investment."
-           + (" What you actually hold goes in the expander above." if is_current else ""))
 
 # The opening corpus is set once, so it sits at the very bottom, out of the way.
 opening = compute.opening_corpus(d.adjustments, active.key)

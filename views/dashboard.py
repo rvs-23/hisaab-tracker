@@ -8,7 +8,7 @@ import compute
 from ui import (
     CHART_TEXT, FS_BODY, FS_HERO, FS_LABEL, SAND, accent_primary,
     accent_secondary, chart_title, inr_axis, inr_short, is_household, load_all, metric_tile,
-    page_header, pretty_category, section, style_fig,
+    page_header, planned_fill, pretty_category, section, style_fig,
 )
 
 d = load_all()
@@ -67,14 +67,15 @@ if needed > 0:
     parts = [f"{inr_short(to_go)} left of {today_year}'s goal"] if to_go > 0 else []
     if catch_up > 0:
         parts.append(f"{inr_short(catch_up)} past years' shortfall")
+    pace = ("That's all in December." if n == 1 else
+            f"That's about <b>{inr_short(needed / n)} a month</b> for {compute.month_span()}.")
     st.markdown(
         f"<div style='border:1px solid {SECONDARY}33;background:{SECONDARY}0d;border-radius:12px;"
         f"padding:14px 18px;display:flex;align-items:baseline;gap:.8rem;flex-wrap:wrap'>"
         f"<span style='font-size:{FS_LABEL};color:var(--muted);text-transform:uppercase;letter-spacing:.05em'>"
         f"To be on plan by Dec {today_year}</span>"
         f"<span style='font-size:{FS_HERO};font-weight:700;color:{SECONDARY}'>{inr_short(needed)}</span>"
-        f"<span style='font-size:{FS_BODY};color:var(--muted)'>{' + '.join(parts)}. That's about "
-        f"<b>{inr_short(needed / n)} a month</b> for {compute.month_span()}.</span></div>",
+        f"<span style='font-size:{FS_BODY};color:var(--muted)'>{' + '.join(parts)}. {pace}</span></div>",
         unsafe_allow_html=True,
     )
 else:
@@ -130,28 +131,27 @@ else:
     income_bars = trend["total_income"].tolist()
     growth = ["" if pd.isna(v) else f"{v:+.0f}%" for v in trend["total_income"].pct_change() * 100]
 
-    # The target % of income (the plan's investment share) rides each goal bar
-    # as a small outside label — outside, so tiny bars can't clip it.
-    target_pct = [f"{100 * inv / tot:.0f}%" if tot else ""
-                  for inv, tot in zip(trend["investment"], trend["total_income"])]
+    # The target % of income (the plan's investment share) sits under each year:
+    # on the bars, the Invested line runs straight through it.
+    ticks = [f"{y}<br><span style='font-size:11px'>goal {100 * inv / tot:.0f}%</span>" if tot else y
+             for y, inv, tot in zip(xs, trend["investment"], trend["total_income"])]
     f = go.Figure()
     f.add_bar(
         x=xs, y=income_bars, name="Income", marker_color=SAND,
         text=growth, textposition="outside", textfont=dict(size=11, color=CHART_TEXT),
     )
-    f.add_bar(x=xs, y=goal, name="Goal", marker_color=SECONDARY,
-              text=target_pct, textposition="outside",
-              textfont=dict(size=10, color=SECONDARY))
+    f.add_bar(x=xs, y=goal, name="Goal", marker_color=planned_fill())
     f.add_trace(go.Scatter(
         x=xs, y=actual_invested, name="Invested", mode="lines+markers",
         line=dict(color=PRIMARY, width=3), marker=dict(size=6, color=PRIMARY),
     ))
     f.update_traces(cliponaxis=False, selector=dict(type="bar"))
-    f.update_layout(barmode="group", xaxis=dict(type="category"), showlegend=True)
+    f.update_layout(barmode="group", showlegend=True,
+                    xaxis=dict(type="category", tickvals=list(xs), ticktext=ticks))
     inr_axis(f, max(income_bars + goal + actual_invested), step=10_00_000)
     style_fig(f, height=360)
     st.plotly_chart(f, width="stretch", config={"displayModeBar": False})
-    st.caption("Bars: income and the planned goal (the small % is the share of income the plan targets to invest). Line: what you actually invested.")
+    st.caption("Bars: income and the planned goal (the % under each year is the goal's share of income). Line: what you actually invested.")
 
 
 # Your mix against the plan, all years so far: each instrument's share of what
@@ -175,12 +175,14 @@ else:
     p_pct = [100 * plan_total.get(c, 0) / p_sum for c in cats]
     labels = [pretty_category(c) for c in cats][::-1]
     f = go.Figure()
-    f.add_bar(y=labels, x=p_pct[::-1], name="Plan", orientation="h", marker_color=SECONDARY,
+    f.add_bar(y=labels, x=p_pct[::-1], name="Plan", orientation="h", marker_color=planned_fill(),
               text=[f"{v:.0f}%" for v in p_pct[::-1]], textposition="outside")
     f.add_bar(y=labels, x=a_pct[::-1], name="Actual", orientation="h", marker_color=PRIMARY,
               text=[f"{v:.0f}%" for v in a_pct[::-1]], textposition="outside")
     f.update_traces(cliponaxis=False)
-    f.update_layout(barmode="group", xaxis=dict(ticksuffix="%", range=[0, 1.15 * max(a_pct + p_pct)]))
+    # Reversed so the legend reads in the bars' order, top to bottom.
+    f.update_layout(barmode="group", legend_traceorder="reversed",
+                    xaxis=dict(ticksuffix="%", range=[0, 1.15 * max(a_pct + p_pct)]))
     style_fig(f, height=max(240, 46 * len(cats)))
     f.update_yaxes(showgrid=False)
     st.plotly_chart(f, width="stretch", config={"displayModeBar": False})

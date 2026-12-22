@@ -5,11 +5,9 @@ import streamlit as st
 
 import compute
 import storage
-from config import (
-    DEFAULT_BASE_SPLIT, PROFILE_BASE_SPLITS,
-)
+from config import CATEGORY_SHORT, DEFAULT_BASE_SPLIT, PROFILE_BASE_SPLITS
 from ui import (
-    FS_BODY, NEEDS, accent_primary, accent_secondary,
+    FS_BODY, FS_CAPTION, NEEDS, accent_primary, accent_secondary,
     html_table, inr_short, load_all, metric_tile, page_header, pretty_category,
     resync, save_failed, saved, section, seed_slice_sig, slice_sig,
     stale_since_open, year_picker,
@@ -49,8 +47,8 @@ if d.income[d.income["profile"] == active.key].empty:
 HEADERS = {
     "year": "Year", "age": "Age", "total_income": "Income", "yoy": "YoY",
     "job_change": "Job change", "needs": "Needs", "wants": "Wants",
-    "investment": "Investment", "monthly_needs": "Needs /mo",
-    "monthly_wants": "Wants /mo", "monthly_investment": "Invest /mo",
+    "investment": "Investment", "monthly_needs": "Needs/mo",
+    "monthly_wants": "Wants/mo", "monthly_investment": "Invest/mo",
     "cumulative_invested": "Cumulative",
 }
 MONEY = ["total_income", "needs", "wants", "investment", "monthly_needs",
@@ -103,7 +101,8 @@ if not row.empty:
         left = max(0.0, year_goal - invested_ty)
         n = compute.months_left()
         adj_monthly = (left + catch_up) / n
-        inv_sub += f"<br>to finish {year}: {inr_short(adj_monthly)}/mo, {compute.month_span()}"
+        inv_sub += (f"<br>to finish {year}: {inr_short(adj_monthly)} in December" if n == 1 else
+                    f"<br>to finish {year}: {inr_short(adj_monthly)}/mo, {compute.month_span()}")
         inv_help = (f"The plan's monthly investment. 'To finish {year}' = {inr_short(left)} left of "
                     f"{year}'s goal + {inr_short(catch_up)} past years' shortfall, spread over the "
                     f"{n} month{'s' if n != 1 else ''} left. Following it puts you fully on track by December.")
@@ -119,7 +118,7 @@ budget_row = bs[bs["year"] == year]
 investment = float(budget_row.iloc[0]["investment"]) if not budget_row.empty else 0.0
 target = compute.resolve_target(active, d.targets, year)
 
-section(f"Target allocation · how the monthly goal is consumed")
+section("Target allocation · how the monthly goal is consumed")
 # Every instrument, in the same order as the Investments table, so the two
 # pages line up row for row (0% included).
 active_mix = pd.DataFrame({"category": d.config.categories,
@@ -139,7 +138,6 @@ st.caption("Each row is one year's target mix and must add up to 100%. A year le
 cats = d.config.categories
 plan_years = list(range(int(bs["year"].min()), CURRENT_YEAR + 5))
 plan = compute.allocation_plan(active, d.targets, plan_years, cats)
-labels = {c: pretty_category(c) for c in cats}
 
 
 def with_total(df):  # the live Total column, recomputed from the % columns
@@ -152,28 +150,31 @@ if pgkey not in st.session_state:
     st.session_state[pgkey] = with_total(plan[["year", *cats]])
     st.session_state[pvkey] = 0
 plan_edited = st.data_editor(
-    st.session_state[pgkey], hide_index=True, width="stretch",
+    st.session_state[pgkey], hide_index=True, width="stretch", height="content",
+    column_order=["year", "Total", *cats],
     key=f"{pbase}__{st.session_state[pvkey]}",
     column_config={
-        "year": st.column_config.NumberColumn("Year", disabled=True, format="%d"),
-        **{c: st.column_config.NumberColumn(labels[c], min_value=0, max_value=100, format="%g%%")
+        "year": st.column_config.NumberColumn("Year", disabled=True, format="%d", pinned=True, width=60),
+        **{c: st.column_config.NumberColumn(CATEGORY_SHORT.get(c, pretty_category(c)), width=76,
+                                            help=pretty_category(c), min_value=0, max_value=100, format="%g%%")
            for c in cats},
-        "Total": st.column_config.NumberColumn("Total", disabled=True, format="%g%%"),
+        "Total": st.column_config.NumberColumn("Total", disabled=True, format="%g%%", pinned=True, width=70),
     },
 )
 resync(pgkey, pvkey, with_total(plan_edited), ["Total"])
 off = plan_edited[(plan_edited[cats].sum(axis=1) - 100).abs() >= 0.01]["year"].astype(int).tolist()
-ok = not off
-msg = ("Every year adds up to 100%  ·  ready to save" if ok
-       else f"Must add up to 100%: {', '.join(map(str, off))}")
-st.markdown(f"<span style='color:{PRIMARY if ok else SECONDARY};font-weight:600'>{msg}</span>",
-            unsafe_allow_html=True)
+changed = not (plan_edited[cats].fillna(0).to_numpy() == plan[cats].to_numpy()).all()
+msg = (f"Must add up to 100%: {', '.join(map(str, off))}" if off
+       else "● Unsaved changes. Every year adds up to 100%, so you can Save." if changed
+       else "✓ In sync with saved data. Nothing to save.")
+st.markdown(f"<div style='font-size:{FS_CAPTION};" + (f"color:{PRIMARY};font-weight:600" if changed or off else "color:var(--muted)")
+            + f"'>{msg}</div>", unsafe_allow_html=True)
 
 seed_key = f"{pbase}_seed"
 pmask = lambda df: df["profile"] == active.key
 seed_slice_sig(seed_key, slice_sig(d.targets[pmask(d.targets)], ["year", "category", "pct"]))
 
-if st.button("Save allocation plan", key=f"save_plan_{active.key}", type="primary", disabled=not ok):
+if st.button("Save allocation plan", key=f"save_plan_{active.key}", type="primary", disabled=bool(off) or not changed):
     try:
         # Fresh read so the other person's targets aren't reverted, and a stale
         # guard on this person's whole plan.
