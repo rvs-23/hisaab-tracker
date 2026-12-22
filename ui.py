@@ -241,6 +241,7 @@ def inject_theme() -> None:
         # the (?) of a tile sits inside its corner instead of beside it, so every
         # tile in a row is the same width; a chart title's sits right after its text
         f".stMarkdown:has(.tile),.stMarkdown:has(.tile)>div{{position:relative;width:100%}}"
+        f".stMarkdown:has(.tile):has(label) .lbl{{padding-right:1.4rem}}"
         f".stMarkdown:has(.tile) label{{position:absolute;top:12px;right:12px;margin:0}}"
         f".stMarkdown:has(.ct)>div{{justify-content:flex-start;align-items:center;gap:.4rem}}"
         f".stMarkdown:has(.ct) [data-testid='stMarkdownContainer']{{width:auto;flex:0 1 auto;margin-bottom:0}}"
@@ -248,9 +249,6 @@ def inject_theme() -> None:
         f"letter-spacing:.05em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}"
         f".tile .val{{font-weight:700;margin-top:3px;line-height:1.1}}"
         f".tile .sub{{font-size:{FS_CAPTION};color:var(--muted);margin-top:3px}}"
-        # slimmer sidebar — only while expanded, so collapsing actually
-        # returns the width to the main area
-        f"section[data-testid='stSidebar'][aria-expanded='true']{{width:212px!important;min-width:212px!important}}"
         # bigger brand: st.logo caps the height; let it grow (stacked logo fits the slim rail)
         f"[data-testid='stLogo'],[data-testid='stSidebarLogo']{{height:3rem!important;width:auto!important}}"
         f"</style>",

@@ -5,7 +5,8 @@ import streamlit as st
 from config import HOUSEHOLD_KEY
 from ui import active_profile_key, inject_theme
 
-st.set_page_config(page_title="Personal Finances Tracker", page_icon=":material/savings:", layout="wide")
+st.set_page_config(page_title="Personal Finances Tracker", page_icon=":material/savings:", layout="wide",
+                   initial_sidebar_state=212)  # px: a slim rail
 st.logo(str(Path(__file__).parent / "logo.svg"), size="large")
 inject_theme()  # Inter font + the CSS variables our HTML uses (light theme only)
 

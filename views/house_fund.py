@@ -62,7 +62,7 @@ t = st.columns(3)
 realistic_help = (f"The realistic down payment is the corpus minus the {keep:g}% kept invested, "
                   "so buying doesn't empty every account. " + corpus_help)
 for col, row, color in ((t[0], now, None), (t[1], mid, PRIMARY), (t[2], end, SECONDARY)):
-    metric_tile(col, f"Realistic down payment, Dec {int(row['year'])}", inr_short(usable * row["total"]),
+    metric_tile(col, f"Down payment, Dec {int(row['year'])}", inr_short(usable * row["total"]),
                 f"of a {inr_short(row['total'])} corpus<br>"
                 f"{inr_short(usable * row['todays_money'])} in today's money",
                 **({"color": color} if color else {}), big=True, help=realistic_help)
