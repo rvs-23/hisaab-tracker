@@ -110,7 +110,7 @@ CATEGORY_LABELS = {
 # Column heads for the allocation plan, where every category sits side by side.
 CATEGORY_SHORT = {
     "us_market": "US", "indian_stocks": "Stocks", "mfs": "MF eq", "fixed_deposit": "FD",
-    "gold_metals": "Gold", "debt_funds": "MF debt",
+    "gold_metals": "Gold", "debt_funds": "Debt",
 }
 
 # Mutual funds that hold safe money rather than shares (2026-11-02). The
