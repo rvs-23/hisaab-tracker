@@ -55,24 +55,31 @@ Top to bottom:
 
 1. **To be on plan by December:** what's left of this year's goal plus any
    shortfall from past years, and what that comes to per remaining month.
-   Investing *more* than planned is always fine.
+   Investing *more* than this year's goal pays down the past shortfall, and
+   going past both is always fine.
 2. **Three lifetime tiles:** earned to date, invested to date, and the year's
    **total goal** (this year's plan plus any shortfall carried over from past
    years).
 3. **The journey, year on year:** bars show total income and the planned
-   goal side by side, and a line shows what you actually invested.
+   goal side by side, and a line shows what you actually invested. Until you
+   enter this year's income, its bars are an estimate from last year's, and
+   a note under the chart says so.
 4. **Your mix vs the plan:** each instrument's share of everything you've
    invested, beside its share of what the plan asked for over the same years.
 5. **Health:** short nudges that appear only when something needs a look: no
-   income entered yet this year, investing badly behind pace, no emergency
-   fund recorded, or this year's mix drifting from target.
+   income entered yet this year, a past year whose income was never entered,
+   investing badly behind pace, no emergency fund recorded, or this year's mix
+   drifting from target.
 
 Your **opening corpus**, the money you'd already invested before you started
-tracking (say, ₹20L before 2024), is set once at the bottom of Investments. It
-counts toward "Invested till date" at face value and stays out of the budget, the goal, catch-up and plan-vs-actual.
+tracking, is set once at the bottom of Investments. It counts toward
+"Invested till date" at face value and stays out of the budget, the goal,
+catch-up and plan-vs-actual.
 
-On the household page, the tiles and charts add both of you together. Health
-nudges stay on each person's own page.
+On the household page, the tiles and charts add both of you together. What's
+left to invest is worked out per person and then added up, so one person's
+extra never hides the other's gap. Health nudges stay on each person's own
+page.
 
 Everywhere in the app, the **primary accent means "what actually happened"**
 and the **secondary accent means "what was planned"**.
@@ -88,7 +95,9 @@ and the **secondary accent means "what was planned"**.
   where you want money to go.
 - **Zerodha for equities/MFs?** `scripts/zerodha_summary.py` shows what went in
   from any tradebook export, and `scripts/import_tradebook.py` turns a year of
-  it into contribution rows, one per category. The README has the commands.
+  it into contribution rows, one per category: gold and silver funds and ETFs
+  under Gold, liquid and debt ones under arbitrage / debt. The README has the
+  commands.
 
 ## Things that surprise people
 
@@ -99,10 +108,15 @@ and the **secondary accent means "what was planned"**.
   negative numbers except income's *other*) and refused with a message if
   something's off. Every change is also appended to an audit log
   (`changes.jsonl`).
-- **A year you earned nothing** has no budget, so it doesn't distort other
-  years.
+- **Two tabs are fine.** If the data changed since a page opened, the page picks
+  up the new numbers. If you were in the middle of an edit, it says so and asks
+  you to redo it, so nothing newer is overwritten.
+- **A year you earned nothing** has no budget and no goal, so it doesn't
+  distort other years. The same goes for a past year you never entered, and
+  the Dashboard tells you about that one.
 - **Catch-up is past years' shortfall** in plain rupees, with no growth added.
-  The "To be on plan" banner adds this year's remaining goal to it. On the journey chart, the current year's goal bar covers only
-  the part of the year that has passed.
+  The "To be on plan" banner adds this year's remaining goal to it. On the
+  journey chart, the current year's goal bar covers only the part of the year
+  that has passed.
 - The ₹ figures use Indian grouping and short forms: `₹55.8L` is 55.8 lakh,
   `₹3.40Cr` is 3.40 crore.

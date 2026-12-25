@@ -18,8 +18,9 @@ uv run streamlit run app.py   # http://localhost:8501/?profile=rv
 uv run pytest                 # tests
 ```
 
-Python 3.14 (pinned in `.python-version`; the locked `pyarrow` has no 3.15 build).
-The app listens on `localhost` only (`.streamlit/config.toml`). `app.py` is the entry point; pages are wired with `st.navigation`.
+Python 3.14, pinned in `.python-version` so a system upgrade can't break the
+environment. The app listens on `localhost` only (`.streamlit/config.toml`).
+`app.py` is the entry point; pages are wired with `st.navigation`.
 
 ## Data
 
@@ -44,13 +45,17 @@ numeric, non-negative (except income's *other*, which may go negative for a
 tax payment or clawback), known categories and profiles, no duplicates, and %s
 that sum to 100. Each CSV is replaced atomically (temp file + `os.replace`).
 Each accepted save then appends the rows added and removed to `changes.jsonl`.
-If only that audit write fails, the page says *saved, but not audited*. Editors
-also check whether the data on disk changed since you opened them (say, from
-another tab). If it did, they reload instead of overwriting.
+If only that audit write fails, the page says *saved, but not audited*. Every
+editor also checks whether the data on disk changed since it opened (say, from
+another tab). If you hadn't typed anything it refreshes quietly; if you had, it
+reloads with a warning instead of overwriting.
 
 **Zerodha import:** `uv run python scripts/import_tradebook.py <tradebook.csv>
 --profile <key> --year <year>` collapses one year of fills into one net
-(buys − sells) contribution row per category. It uses the same validation and audit path.
+(buys − sells) contribution row per category. Fund units on the stock segment
+are recognised by ISIN (`INF…`), so gold, silver and liquid ETFs go to Gold or
+arbitrage / debt, not stocks. F&O and other segments are refused. It uses the
+same validation and audit path.
 Add `--dry-run` to preview or `--replace` to overwrite an existing row.
 
 **Zerodha summary:** `uv run python scripts/zerodha_summary.py <tradebook.csv>...`
@@ -86,8 +91,9 @@ anyone) last saved data, from `changes.jsonl`.
   by the base split (needs / wants / investment). Each later year carries last
   year's rupees forward and splits only the **raise**, by that person's
   increment split, which tilts toward investing. A year with an income drop
-  scales every bucket down proportionally. A zero-income year gets no row.
-  Projects to the current year + 3 at `forward_increment_pct`. The splits live
+  scales every bucket down proportionally. A zero-income year gets no row, and
+  neither does a past year that was never entered.
+  Projects from the current year to the current year + 3 at `forward_increment_pct`. The splits live
   in `config.py` (`DEFAULT_BASE_SPLIT`, `PROFILE_INCREMENT_SPLITS`), and the
   Budget page prints the active person's. A person can instead have a split
   per period (`PROFILE_INCREMENT_SPLIT_PERIODS`, keyed by each period's first
@@ -96,7 +102,10 @@ anyone) last saved data, from `changes.jsonl`.
   saved allocation carries forward until a newer year replaces it.
 - **Catch-up** = the lump sum that, invested today, erases every *past* year's
   shortfall in plain rupees (no growth). The current year's gap is "left to
-  go", not catch-up. Overshooting is fine.
+  go", not catch-up. Investing beyond this year's goal pays the catch-up down
+  (`compute.left_to_invest`, used by both Dashboard and Budget). The household
+  sums what each person has left, so one person's extra never hides the
+  other's gap.
 - **Emergency fund target** = budgeted needs + investment over the last
   `EMERGENCY_FUND_MONTHS` (4) months, up to today. Each month uses its own
   year's monthly budget.
@@ -104,7 +113,7 @@ anyone) last saved data, from `changes.jsonl`.
   counts toward Invested till date at face value and never touches the budget,
   goal, or catch-up.
 - **Health nudges** appear only when something needs a look: no income this
-  year, investing under half the elapsed-year pace, no emergency fund recorded,
+  year, a past year never entered, investing under half the elapsed-year pace, no emergency fund recorded,
   or this year's mix ≥ 15 points off target.
 
 ## Code layout
