@@ -565,3 +565,57 @@ def test_current_salary_is_the_latest_month_not_the_average():
                             "job_change": 0} for m, s in ((12, 688_000), (1, 423_076), (8, 538_460))])
     assert compute.current_salary(income, "rv", 2026) == 688_000
     assert compute.current_salary(income, "rv", 2025) == 0
+
+
+# What's left to invest, and years without income.
+
+def _income(*rows):
+    return pd.DataFrame([{"profile": p, "year": y, "month": 1, "salary": s, "bonus": 0, "other": 0,
+                          "job_change": 0} for p, y, s in rows])
+
+
+def _invested(*rows):
+    return pd.DataFrame([{"year": y, "profile": p, "category": "mfs", "amount": a, "notes": None}
+                         for p, y, a in rows], columns=["year", "profile", "category", "amount", "notes"])
+
+
+@pytest.mark.parametrize("invested, left", [
+    (0, (200_000, 200_000)),  # this year's goal, and 2025's shortfall
+    (150_000, (50_000, 200_000)),
+    (200_000, (0, 200_000)),
+    (300_000, (0, 100_000)),  # going past this year's goal pays the shortfall down
+    (400_000, (0, 0)),
+    (900_000, (0, 0)),
+])
+def test_left_to_invest_lets_an_overshoot_pay_down_the_past(rv, targets, invested, left):
+    income = _income(("rv", 2025, 1_000_000), ("rv", 2026, 1_000_000))
+    got = compute.left_to_invest(rv, income, targets, _invested(("rv", 2026, invested)), 2026)
+    assert got == pytest.approx(left)
+
+
+def test_a_past_year_without_income_has_no_goal(rv, targets):
+    """Saved as zero or never entered, 2025 gets no guessed goal, so no shortfall."""
+    paid_2024 = _invested(("rv", 2024, 200_000))
+    today = dt.date(2026, 6, 1)
+    for income in (_income(("rv", 2024, 1_000_000), ("rv", 2025, 0)), _income(("rv", 2024, 1_000_000))):
+        years = compute.budget_series(rv, income, today=today)["year"].tolist()
+        assert years == [2024, 2026, 2027, 2028, 2029]
+        assert compute.catch_up_amount(rv, income, targets, paid_2024, 2026) == 0
+
+
+def test_a_never_entered_year_is_reported_and_is_not_a_surplus(rv, targets):
+    income = _income(("rv", 2024, 1_000_000), ("rv", 2026, 1_000_000))
+    assert compute.missing_income_years(rv, income, 2027) == [2025, 2027]
+    assert compute.missing_income_years(rv, income.iloc[:0], 2027) == []
+    # 2024 is 2L short; money put into the unknown 2025 mustn't hide that.
+    assert compute.catch_up_amount(rv, income, targets, _invested(("rv", 2025, 500_000)), 2026) == 200_000
+
+
+def test_first_plan_year_is_compared_with_the_mix_before_it(rv):
+    """An older saved mix carries into the grid, so going back to the default is a change."""
+    plan = compute.allocation_plan(rv, pd.DataFrame(columns=storage.TARGETS_COLUMNS), [2024, 2025],
+                                   list(rv.default_target))
+    assert compute.target_rows_from_plan(rv, plan, list(rv.default_target)).empty
+    rows = compute.target_rows_from_plan(rv, plan, list(rv.default_target), previous={"mfs": 100.0})
+    assert rows["year"].unique().tolist() == [2024]
+    assert dict(zip(rows["category"], rows["pct"])) == rv.default_target

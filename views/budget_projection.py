@@ -93,18 +93,13 @@ if not row.empty:
     if year == CURRENT_YEAR:
         # The adjusted monthly: what to invest per remaining month to clear the
         # past shortfall AND finish this year's goal by December.
-        year_goal = sum(compute.expected_contributions(active, d.income, d.targets, year).values())
-        invested_ty = float(d.contributions.loc[
-            (d.contributions["profile"] == active.key) & (d.contributions["year"] == year), "amount"
-        ].sum())
-        catch_up = compute.catch_up_amount(active, d.income, d.targets, d.contributions, year)
-        left = max(0.0, year_goal - invested_ty)
+        left, past = compute.left_to_invest(active, d.income, d.targets, d.contributions, year)
         n = compute.months_left()
-        adj_monthly = (left + catch_up) / n
+        adj_monthly = (left + past) / n
         inv_sub += (f"<br>to finish {year}: {inr_short(adj_monthly)} in December" if n == 1 else
                     f"<br>to finish {year}: {inr_short(adj_monthly)}/mo, {compute.month_span()}")
         inv_help = (f"The plan's monthly investment. 'To finish {year}' = {inr_short(left)} left of "
-                    f"{year}'s goal + {inr_short(catch_up)} past years' shortfall, spread over the "
+                    f"{year}'s goal + {inr_short(past)} past years' shortfall, spread over the "
                     f"{n} month{'s' if n != 1 else ''} left. Following it puts you fully on track by December.")
     else:
         inv_help = "The plan's monthly investment for this year."
@@ -182,9 +177,11 @@ if st.button("Save allocation plan", key=f"save_plan_{active.key}", type="primar
         if stale_since_open(seed_key, slice_sig(fresh[pmask(fresh)], ["year", "category", "pct"]),
                             "the allocation plan", reset_keys=(pgkey, pvkey)):
             st.stop()
-        rows = compute.target_rows_from_plan(active, plan_edited, cats)
-        # Saved years outside the grid's window aren't shown, so keep them.
+        # Saved years outside the grid's window aren't shown, so keep them. One
+        # before the window is what the first shown year is compared with.
         outside = pmask(fresh) & ~fresh["year"].isin(plan_years)
+        rows = compute.target_rows_from_plan(
+            active, plan_edited, cats, compute.resolve_target(active, fresh[outside], plan_years[0] - 1))
         merged = pd.concat([fresh[~pmask(fresh) | outside], rows], ignore_index=True)
         storage.validate_targets(merged, d.config, d.profiles)
         storage.save_targets(d.root, merged)

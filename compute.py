@@ -76,10 +76,11 @@ def budget_series(profile: Profile, income: pd.DataFrame, today: dt.date | None 
     monthly needs/wants/investment via the anchor + increment philosophy, with a
     running cumulative invested.
 
-    Beyond the entered years, projects forward to current year + 3: income grows
-    by forward_increment_pct and each projected raise splits per the person's
-    increment split like any
-    other increment. Projected rows carry is_projected=True.
+    Beyond the entered years, projects from the current year to current year + 3:
+    income grows by forward_increment_pct and each projected raise splits per the
+    person's increment split like any other increment. Projected rows carry
+    is_projected=True. A *past* year without income is never projected: a guessed
+    goal would show up as a shortfall nobody had (see ``missing_income_years``).
 
     Zero-income years get no budget row: the anchor is the first *earning* year
     (an all-zero earlier year must not steal the anchor split from the real
@@ -137,12 +138,11 @@ def budget_series(profile: Profile, income: pd.DataFrame, today: dt.date | None 
     if prev_total is None:  # no earning years at all
         return pd.DataFrame(columns=BUDGET_COLUMNS)
 
-    horizon = (today or dt.date.today()).year + PROJECTION_YEARS_AHEAD
-    # Project from the last year that got a row: a trailing zero-income year
-    # was skipped above and is projected like any year after it.
-    year, total = out[-1]["year"], prev_total
-    while year < horizon:
-        year += 1
+    this_year = (today or dt.date.today()).year
+    total = prev_total
+    # From the last year that got a row (a current year saved as all zeros was
+    # skipped above, and is projected), but never a year that's already past.
+    for year in range(max(out[-1]["year"] + 1, this_year), this_year + PROJECTION_YEARS_AHEAD + 1):
         total = total * (1 + profile.forward_increment_pct / 100)
         add_year(year, total, projected=True, job_change=False)
 
@@ -181,12 +181,13 @@ def allocation_plan(profile: Profile, targets: pd.DataFrame, years: list[int],
     return pd.DataFrame(rows)
 
 
-def target_rows_from_plan(profile: Profile, plan: pd.DataFrame,
-                          categories: list[str]) -> pd.DataFrame:
+def target_rows_from_plan(profile: Profile, plan: pd.DataFrame, categories: list[str],
+                          previous: dict[str, float] | None = None) -> pd.DataFrame:
     """Turns a year-by-year plan back into targets rows, saving a year only
-    when its mix differs from the one before it (or, for the first year, from
-    the person's default), since a saved year carries forward anyway."""
-    rows, previous = [], dict(profile.default_target)
+    when its mix differs from the one before it, since a saved year carries
+    forward anyway. ``previous`` is the mix in force before the plan's first
+    year (default: the person's default target)."""
+    rows, previous = [], dict(profile.default_target if previous is None else previous)
     for _, r in plan.sort_values("year").iterrows():
         mix = {c: float(r[c]) for c in categories if float(r[c]) > 0}
         if mix != {c: float(v) for c, v in previous.items() if float(v) > 0}:
@@ -357,17 +358,43 @@ def catch_up_amount(profile: Profile, income: pd.DataFrame, targets: pd.DataFram
     in plain rupees: no growth (2026-11-02, Rv: a shortfall and returns are
     different things). A surplus in one year nets against a shortfall in
     another. The current year is deliberately excluded — its gap is "still to
-    go this year", not catch-up. Never below zero, and investing more than this
-    (overshooting the goal) is fine.
+    go this year", not catch-up. So is a year whose income was never entered:
+    its goal is unknown, so what went in can't be called a surplus either.
+    Never below zero, and investing more than this (overshooting the goal) is fine.
     """
     c = contributions[contributions["profile"] == profile.key]
     gap = 0.0
-    for y in available_years(income, contributions, profile.key):
-        if y >= today_year:
-            continue
+    entered = income.loc[income["profile"] == profile.key, "year"].astype(int).unique()
+    for y in entered[entered < today_year]:
         gap += sum(expected_contributions(profile, income, targets, y).values())
         gap -= float(c.loc[c["year"] == y, "amount"].sum())
     return max(0.0, gap)
+
+
+def left_to_invest(profile: Profile, income: pd.DataFrame, targets: pd.DataFrame,
+                   contributions: pd.DataFrame, today_year: int) -> tuple[float, float]:
+    """What one person still has to invest to be on plan by December.
+
+    Investing beyond this year's goal pays down the past years' shortfall.
+
+    Returns:
+        ``(this_year, past)``: what's left of this year's goal, and what's
+        left of the past shortfall after any overshoot this year.
+    """
+    goal = sum(expected_contributions(profile, income, targets, today_year).values())
+    mine = contributions[(contributions["profile"] == profile.key) & (contributions["year"] == today_year)]
+    gap = goal - float(mine["amount"].sum())
+    past = catch_up_amount(profile, income, targets, contributions, today_year)
+    return max(0.0, gap), max(0.0, past + min(0.0, gap))
+
+
+def missing_income_years(profile: Profile, income: pd.DataFrame, today_year: int) -> list[int]:
+    """Years from the first entered one up to ``today_year`` with no income rows.
+
+    Past ones have no goal, so any shortfall in them is unknown, not zero.
+    """
+    entered = set(income.loc[income["profile"] == profile.key, "year"].astype(int))
+    return [y for y in range(min(entered), today_year + 1) if y not in entered] if entered else []
 
 
 def _default_fmt(value: float) -> str:
@@ -386,7 +413,7 @@ def health_checks(profile: Profile, income: pd.DataFrame, targets: pd.DataFrame,
     nothing, when the list is empty). Four checks, run independently (any
     number may fire at once):
 
-      1. The current year has no income rows at all.
+      1. The current year has no income rows at all, or a past year was skipped.
       2. The current year's investing is badly behind pace: what's gone in
          so far is under half of the elapsed-year share of the goal, and the
          year is at least 3 months in (``elapsed_year_fraction`` ≥ 0.25) —
@@ -416,6 +443,10 @@ def health_checks(profile: Profile, income: pd.DataFrame, targets: pd.DataFrame,
     mine_income = income[income["profile"] == profile.key]
     if mine_income[mine_income["year"] == year].empty:
         findings.append(f"No {year} income entered yet.")
+    skipped = [y for y in missing_income_years(profile, income, year) if y < year]
+    if skipped:
+        findings.append(f"No income entered for {', '.join(map(str, skipped))}, so any shortfall "
+                        "from then isn't counted.")
 
     year_goal = sum(expected_contributions(profile, income, targets, year).values())
     if year_goal > 0 and elapsed_year_fraction(today) >= 0.25:

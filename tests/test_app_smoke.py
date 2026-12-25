@@ -1,7 +1,11 @@
 """Render every page headlessly against a throwaway data folder."""
 
+import base64
+import datetime as dt
+import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -222,3 +226,67 @@ def test_new_income_year_prefills_the_latest_salary_and_says_it_is_unsaved(fake_
 def test_last_entry_names_a_page_that_exists():
     import ui
     assert set(ui.FILE_PAGES.values()) <= {"Income", "Budget", "Investments"}
+
+
+THIS_YEAR = dt.date.today().year
+
+
+def dashboard(profile):
+    at = AppTest.from_file(str(REPO_ROOT / "views/dashboard.py"), default_timeout=20)
+    at.query_params["profile"] = profile
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+def text_of(at):
+    return " ".join([m.value for m in at.markdown] + [c.value for c in at.caption])
+
+
+def journey(at):
+    """The journey chart's traces as {name: {year: value}}."""
+    def values(y):  # plotly packs numeric arrays as base64
+        return np.frombuffer(base64.b64decode(y["bdata"]), y["dtype"]) if isinstance(y, dict) else y
+    spec = json.loads(at.get("plotly_chart")[0].proto.spec)
+    return {t["name"]: dict(zip(t["x"], values(t["y"]))) for t in spec["data"]}
+
+
+def write_years(folder, income, contributions):
+    (folder / "income.csv").write_text("profile,year,month,salary,bonus,other,job_change\n" + "".join(
+        f"{p},{y},1,{s},0,0,0\n" for p, y, s in income))
+    (folder / "contributions.csv").write_text("year,profile,category,amount,notes\n" + "".join(
+        f"{y},{p},mfs,{a},\n" for p, y, a in contributions))
+
+
+def test_household_is_not_on_plan_while_one_person_is_behind(fake_data_dir):
+    """rv's extra 2L must not cancel cheeni's 2L gap."""
+    write_years(fake_data_dir, [("rv", THIS_YEAR, 1_000_000), ("cheeni", THIS_YEAR, 1_000_000)],
+                [("rv", THIS_YEAR, 400_000)])
+    assert "You're on plan" in text_of(dashboard("rv"))
+    household = text_of(dashboard("household"))
+    assert "You're on plan" not in household
+    assert f"₹2.0L left of {THIS_YEAR}'s goal" in household
+
+
+def test_budget_and_dashboard_clear_a_shortfall_once_it_is_paid(fake_data_dir):
+    write_years(fake_data_dir, [("rv", THIS_YEAR - 1, 1_000_000), ("rv", THIS_YEAR, 1_000_000)],
+                [("rv", THIS_YEAR, 400_000)])
+    assert "You're on plan" in text_of(dashboard("rv"))
+    at = AppTest.from_file(str(REPO_ROOT / "views/budget_projection.py"), default_timeout=20)
+    at.query_params["profile"] = "rv"
+    at.run()
+    assert f"to finish {THIS_YEAR}: ₹0" in text_of(at)
+
+
+def test_journey_shows_this_year_before_its_income_is_entered(fake_data_dir):
+    write_years(fake_data_dir, [("rv", THIS_YEAR - 1, 1_000_000), ("cheeni", THIS_YEAR - 1, 1_000_000),
+                                ("rv", THIS_YEAR, 1_000_000)],
+                [("cheeni", THIS_YEAR, 50_000)])
+    cheeni, both = dashboard("cheeni"), dashboard("household")
+    year = str(THIS_YEAR)
+    assert journey(cheeni)["Invested"][year] == 50_000
+    assert journey(cheeni)["Income"][year] == pytest.approx(1_100_000)  # last year's + 10%
+    assert journey(both)["Income"][year] == pytest.approx(2_100_000)
+    assert "income isn't entered yet" in text_of(cheeni)
+    assert "income isn't entered for both of you yet" in text_of(both)
+    assert "income isn't entered" not in text_of(dashboard("rv"))

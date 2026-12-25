@@ -23,9 +23,7 @@ keys = [p.key for p in people]
 
 contrib = d.contributions[d.contributions["profile"].isin(keys)]
 bs = pd.concat([compute.budget_series(p, d.income) for p in people], ignore_index=True)
-trend = (bs[~bs["is_projected"].astype(bool)]
-         .groupby("year", as_index=False)[["total_income", "investment"]].sum()
-         if not bs.empty else bs)
+trend = bs[~bs["is_projected"].astype(bool)].groupby("year", as_index=False)[["total_income"]].sum()
 if trend.empty and contrib.empty:
     st.info("Nothing here yet. Start on the Income page.")
     st.stop()
@@ -48,25 +46,22 @@ opening = sum(compute.opening_corpus(d.adjustments, p.key) for p in people)
 invested = float(contrib["amount"].sum()) + opening
 
 
-def year_goal_for(year: int) -> float:
-    """The planned investment for a year, summed over the people shown."""
-    return sum(sum(compute.expected_contributions(p, d.income, d.targets, year).values())
-               for p in people)
-
-
-year_goal = year_goal_for(today_year)
+year_goal = float(bs.loc[bs["year"] == today_year, "investment"].sum())
 invested_ty = float(contrib.loc[contrib["year"] == today_year, "amount"].sum())
-to_go = max(0.0, year_goal - invested_ty)
+# Worked out per person, then summed: one person's extra must not hide the
+# other's gap.
+left = [compute.left_to_invest(p, d.income, d.targets, d.contributions, today_year) for p in people]
+to_go, past_to_go = sum(this_year for this_year, _ in left), sum(past for _, past in left)
 
 # The one number to act on, first: everything still needed to be on plan by
 # December (this year's remainder plus past years' shortfall), and what that is
 # per remaining month.
-needed = to_go + catch_up
+needed = to_go + past_to_go
 if needed > 0:
     n = compute.months_left()
     parts = [f"{inr_short(to_go)} left of {today_year}'s goal"] if to_go > 0 else []
-    if catch_up > 0:
-        parts.append(f"{inr_short(catch_up)} past years' shortfall")
+    if past_to_go > 0:
+        parts.append(f"{inr_short(past_to_go)} past years' shortfall")
     pace = ("That's all in December." if n == 1 else
             f"That's about <b>{inr_short(needed / n)} a month</b> for {compute.month_span()}.")
     st.markdown(
@@ -100,14 +95,13 @@ metric_tile(c[1], "Invested till date", inr_short(invested), year_range, big=Tru
 plan_sub = (
     ("no past shortfall" if catch_up == 0 else f"past years' shortfall: {inr_short(catch_up)}")
     + "<br>"
-    + (f"{today_year} left: {inr_short(to_go)}" if to_go > 0 else f"{today_year} goal met")
+    + (f"left to invest: {inr_short(needed)}" if needed > 0 else "all invested")
 )
 metric_tile(c[2], f"{today_year} total goal", inr_short(year_goal + catch_up), plan_sub,
             color=SECONDARY, big=True,
             help=f"{today_year}'s goal ({inr_short(year_goal)}) plus the shortfall from "
                  f"past years ({inr_short(catch_up)}). "
-                 f"'{today_year} left' is the year's goal minus the {inr_short(invested_ty)} "
-                 "you've already put in. Overshooting is fine.")
+                 f"You've put in {inr_short(invested_ty)} this year. Overshooting is fine.")
 
 # The journey: income and the goal as bars, actual investment riding along as
 # a line, all on one shared rupee axis (one axis only — dual axes hinder
@@ -118,18 +112,22 @@ chart_title("The journey, year on year",
 if trend.empty:
     st.caption("Add income to see the trajectory.")
 else:
+    # The current year is here even before its income is entered, projected from
+    # last year's, so its goal and what's invested aren't missing in January.
+    # Years with only investments (no income) stay in too, at zero income.
+    trend = (bs[bs["year"] <= today_year].groupby("year")[["total_income", "investment"]].sum())
+    trend = trend.reindex(sorted({*trend.index, *contrib["year"].astype(int)}), fill_value=0).reset_index()
     yr = trend["year"].astype(int)
     xs = yr.astype(str)
     fraction = compute.elapsed_year_fraction()
     goal = []
     for y in yr:
-        g = year_goal_for(int(y))
-        if int(y) == today_year:
-            g *= fraction
-        goal.append(g)
+        g = float(trend.loc[trend["year"] == y, "investment"].iloc[0])
+        goal.append(g * fraction if y == today_year else g)
     actual_invested = [float(contrib.loc[contrib["year"] == y, "amount"].sum()) for y in yr]
     income_bars = trend["total_income"].tolist()
-    growth = ["" if pd.isna(v) else f"{v:+.0f}%" for v in trend["total_income"].pct_change() * 100]
+    growth = [""] + [f"{100 * (b / a - 1):+.0f}%" if a and b else ""
+                     for a, b in zip(income_bars, income_bars[1:])]
 
     # The target % of income (the plan's investment share) sits under each year:
     # on the bars, the Invested line runs straight through it.
@@ -152,6 +150,14 @@ else:
     style_fig(f, height=360)
     st.plotly_chart(f, width="stretch", config={"displayModeBar": False})
     st.caption("Bars: income and the planned goal (the % under each year is the goal's share of income). Line: what you actually invested.")
+    who = "for both of you " if household else ""
+    if (bs["is_projected"].astype(bool) & (bs["year"] == today_year)).any():
+        st.caption(f"{today_year} income isn't entered {who}yet, so what's missing is estimated from last year's.")
+    skipped = sorted({y for p in people for y in compute.missing_income_years(p, d.income, today_year)
+                      if y < today_year})
+    if household and skipped:  # a person's own page says this under Health
+        st.caption(f"Income isn't entered {who}for {', '.join(map(str, skipped))}, so any shortfall "
+                   "from then isn't counted.")
 
 
 # Your mix against the plan, all years so far: each instrument's share of what
