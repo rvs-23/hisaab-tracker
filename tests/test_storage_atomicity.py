@@ -146,3 +146,41 @@ def test_row_last_changed_ignores_text_only_edits(tmp_path):
     (tmp_path / "changes.jsonl").write_text("\n".join(json.dumps(r) for r in log) + "\n")
     stamps = audit.row_last_changed(tmp_path, "contributions.csv", ["profile", "year", "category"])
     assert stamps[("rv", 2026, "mfs")].month == 7
+
+
+# Hand-edited files: typos are refused, and .env is read exactly.
+
+@pytest.mark.parametrize("year", [2206, 2026.5, 26])
+def test_mistyped_year_is_refused_everywhere(year):
+    profile = models.Profile(key="rv", name="Rv", birth_year=1998, forward_increment_pct=5,
+                             default_target={"mfs": 100})
+    config = models.Config(categories=["mfs"])
+    income = pd.DataFrame([{"profile": "rv", "year": year, "month": 1, "salary": 1, "bonus": 0,
+                            "other": 0, "job_change": 0}])
+    row = pd.DataFrame([{"profile": "rv", "year": year, "category": "mfs", "amount": 1, "notes": "", "pct": 100}])
+    with pytest.raises(ValueError, match="year that looks wrong"):
+        storage.validate_income(income, [profile])
+    with pytest.raises(ValueError, match="year that looks wrong"):
+        storage.validate_contributions(row, config, [profile])
+    with pytest.raises(ValueError, match="year that looks wrong"):
+        storage.validate_targets(row, config, [profile])
+
+
+@pytest.mark.parametrize("column, value", [("month", 1.5), ("month", 13), ("job_change", 2)])
+def test_income_refuses_a_bad_month_or_job_change(column, value):
+    profile = models.Profile(key="rv", name="Rv", birth_year=1998, forward_increment_pct=5,
+                             default_target={"mfs": 100})
+    row = {"profile": "rv", "year": 2026, "month": 1, "salary": 1, "bonus": 0, "other": 0, "job_change": 0}
+    with pytest.raises(ValueError, match=column):
+        storage.validate_income(pd.DataFrame([{**row, column: value}]), [profile])
+
+
+def test_env_uses_exactly_data_dir(tmp_path, monkeypatch):
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir(), new.mkdir()
+    monkeypatch.setattr(storage, "REPO_ROOT", tmp_path)
+    (tmp_path / ".env").write_text(f'DATA_DIR_OLD={old}\n# DATA_DIR={old}\nDATA_DIR = "{new}"\n')
+    assert storage.data_dir() == new
+    (tmp_path / ".env").write_text("DATA_DIR=\n")
+    with pytest.raises(KeyError, match="not set"):
+        storage.data_dir()

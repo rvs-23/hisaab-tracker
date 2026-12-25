@@ -74,7 +74,7 @@ def grid_sig(grid):
 def fresh_grid(yr):
     grid = pd.DataFrame({"Month": MONTHS})
     for component in COMPONENTS:
-        grid[component] = 0
+        grid[component] = 0.0  # not 0: pandas won't put paise in a whole-number column
     mine = disk_rows(yr)
     if not mine.empty:
         for _, r in mine.iterrows():

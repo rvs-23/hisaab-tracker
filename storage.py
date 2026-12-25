@@ -60,16 +60,19 @@ ADJUSTMENTS_COLUMNS = ["profile", "field", "value"]
 ALLOWED_ADJUSTMENTS = {"opening_corpus", "emergency_fund"}
 
 
+YEARS = range(2000, 2101)  # anything else in a CSV is a typo
+
+
 def data_dir() -> Path:
     """Resolves DATA_DIR from .env at the repo root (parsed by hand to avoid a dependency)."""
     env_file = REPO_ROOT / ".env"
     if not env_file.exists():
         raise FileNotFoundError("missing .env — copy .env.example and set DATA_DIR")
     for line in env_file.read_text().splitlines():
-        line = line.strip()
-        if line.startswith("DATA_DIR"):
-            _, _, raw = line.partition("=")
-            path = Path(raw.strip().strip("\"'")).expanduser()
+        name, _, raw = line.partition("=")
+        raw = raw.strip().strip("\"'")
+        if name.strip() == "DATA_DIR" and raw:  # exactly: DATA_DIR_OLD is not it
+            path = Path(raw).expanduser()
             if not path.is_dir():
                 raise FileNotFoundError(f"DATA_DIR does not exist: {path}")
             return path
@@ -117,6 +120,7 @@ def validate_targets(df: pd.DataFrame, config: Config, profiles: list[Profile]) 
     if bad_cat:
         raise ValueError(f"targets.csv uses categories not in config.yaml: {sorted(bad_cat)}")
     _check_numeric(df, ["year", "pct"], "targets.csv")
+    _check_years(df, "targets.csv")
     if (df["pct"] < 0).any() or (df["pct"] > 100).any():
         raise ValueError("targets.csv has pct outside 0–100")
     _check_no_duplicates(df, ["profile", "year", "category"], "targets.csv")
@@ -150,6 +154,7 @@ def load_income(root: Path, profiles: list[Profile]) -> pd.DataFrame:
     df = _read_optional(root / "income.csv", INCOME_COLUMNS)
     if "job_change" not in df.columns:  # tolerate older files without the flag
         df["job_change"] = 0
+    df["job_change"] = df["job_change"].fillna(0)  # a blank cell means no
     validate_income(df, profiles)
     return df.sort_values(["profile", "year"]).reset_index(drop=True)
 
@@ -159,10 +164,13 @@ def validate_income(df: pd.DataFrame, profiles: list[Profile]) -> None:
     _check_profiles(df, profiles, "income.csv")
     if df.empty:
         return
-    _check_numeric(df, ["year", "month", *INCOME_COMPONENTS], "income.csv")
-    _check_required(df, ["profile", "year", "month", *INCOME_COMPONENTS], "income.csv")
-    if not df["month"].between(1, 12).all():
-        raise ValueError("income.csv has rows with month outside 1–12")
+    _check_numeric(df, ["year", "month", *INCOME_COMPONENTS, "job_change"], "income.csv")
+    _check_required(df, ["profile", "year", "month", *INCOME_COMPONENTS, "job_change"], "income.csv")
+    _check_years(df, "income.csv")
+    if not df["month"].isin(range(1, 13)).all():
+        raise ValueError("income.csv has rows with a month that isn't 1–12")
+    if not df["job_change"].isin([0, 1]).all():
+        raise ValueError("income.csv has rows with a job_change that isn't 0 or 1")
     # `other` is the catch-all (RSU vesting, a maturing FD — or a tax payment
     # / clawback) and is allowed to go negative; salary and bonus are not.
     _check_non_negative(df, [c for c in INCOME_COMPONENTS if c != "other"], "income.csv")
@@ -186,6 +194,7 @@ def validate_contributions(df: pd.DataFrame, config: Config, profiles: list[Prof
         return
     _check_numeric(df, ["year", "amount"], "contributions.csv")
     _check_required(df, ["year", "profile", "category", "amount"], "contributions.csv")
+    _check_years(df, "contributions.csv")
     bad = set(df["category"].dropna()) - set(config.categories)
     if bad:
         raise ValueError(f"contributions.csv uses categories not in config.yaml: {sorted(bad)}")
@@ -292,6 +301,14 @@ def _check_numeric(df: pd.DataFrame, columns: list[str], filename: str) -> None:
         coerced = pd.to_numeric(df[col], errors="coerce")
         if (coerced.isna() & df[col].notna()).any():
             raise ValueError(f"{filename} has non-numeric values in {col}")
+
+
+def _check_years(df: pd.DataFrame, filename: str) -> None:
+    """Rejects a mistyped year (2206, 2026.5), which would otherwise load fine
+    and leave the real year without its row."""
+    bad = sorted(set(df["year"]) - set(YEARS))
+    if bad:
+        raise ValueError(f"{filename} has a year that looks wrong: {', '.join(f'{y:g}' for y in bad[:3])}")
 
 
 def _check_non_negative(df: pd.DataFrame, columns: list[str], filename: str) -> None:

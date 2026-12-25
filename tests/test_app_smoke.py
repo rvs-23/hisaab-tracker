@@ -393,3 +393,34 @@ def test_investments_untouched_table_catches_up_without_a_conflict(fake_data_dir
     assert "changed on disk" not in warnings_of(at)
     assert "Saved." in " ".join(s.value for s in at.success)
     assert "999" in (fake_data_dir / "contributions.csv").read_text()
+
+
+@pytest.mark.parametrize("start", ["views/income.py", "views/budget_projection.py", "views/investments.py"])
+def test_household_url_on_any_page_opens_the_household(start, fake_data_dir):
+    """No name is on screen, so landing on one person's Dashboard reads as the total."""
+    at = AppTest.from_file(str(REPO_ROOT / "app.py"), default_timeout=20)
+    at.query_params["profile"] = "rv"
+    at.run()
+    at.switch_page(start).run()
+    at.query_params["profile"] = "household"
+    at.run()
+    assert not at.exception, at.exception
+    assert [t.value for t in at.title] == ["Dashboard"]
+    assert at.session_state["active_profile"] == "household"
+
+
+def test_income_page_opens_with_paise(fake_data_dir):
+    write_years(fake_data_dir, [("rv", THIS_YEAR, 100_000.5)], [])
+    at = page("views/income.py")
+    assert at.session_state[f"inc_rv_{THIS_YEAR}_grid"]["salary"].iloc[0] == 100_000.5
+
+
+def test_blank_job_change_reads_as_no_and_the_year_can_be_saved(fake_data_dir):
+    path = fake_data_dir / "income.csv"
+    path.write_text("profile,year,month,salary,bonus,other,job_change\n"
+                    f"rv,{THIS_YEAR},1,100000,0,0,\n")
+    at = page("views/income.py")
+    assert at.checkbox[0].value is False
+    at.button(key=f"inc_rv_{THIS_YEAR}_save").click().run()
+    assert "changed on disk" not in warnings_of(at)
+    assert "Saved" in " ".join(s.value for s in at.success)

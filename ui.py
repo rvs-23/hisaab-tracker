@@ -657,7 +657,9 @@ def page_header(title: str, profiles, root=None, allow_household: bool = False):
 
     if st.query_params.get("profile") == HOUSEHOLD_KEY and not allow_household:
         # A per-person page opened as the household (say, the URL's profile was
-        # edited here): its overview is the household Dashboard.
+        # edited here): its overview is the household Dashboard. Switching pages
+        # clears the URL's parameters, so the choice has to be remembered first.
+        st.session_state["active_profile"] = HOUSEHOLD_KEY
         try:
             st.switch_page("views/dashboard.py")
         except st.errors.StreamlitAPIException:
