@@ -1,5 +1,4 @@
 import pandas as pd, pytest, storage
-from pathlib import Path
 
 
 def test_save_raises_when_the_audit_record_cannot_be_written(tmp_path, monkeypatch):
@@ -54,11 +53,6 @@ def test_config_rejects_empty_or_duplicated_categories():
         models.Config(categories=["mfs", "mfs"])
 
 
-def test_config_rejects_an_implausible_return():
-    with _pytest.raises(ValidationError, match="0-30"):
-        models.Config(categories=["mfs"], expected_return_pct=95)
-
-
 # Stale-tab guard helpers (Codex #7): fingerprint a slice, detect an on-disk
 # change since an editor opened.
 
@@ -111,7 +105,7 @@ def test_last_entry_is_per_person_and_counts_adjustments(tmp_path):
     assert audit.last_entry(tmp_path, "cheeni")[1] == "adjustments.csv"
     assert audit.last_entry(tmp_path, "nobody") is None
     assert ui.last_entry_text(tmp_path, ["cheeni"], today=dt.date(2026, 10, 23)) == (
-        "Last entry 20 Oct 2026 (Adjustments), 3 days ago")
+        "Last entry 20 Oct 2026 (Investments), 3 days ago")
     assert ui.last_entry_text(tmp_path, ["rv", "cheeni"], today=dt.date(2026, 10, 23)).startswith(
         "Last entry 20 Oct")  # household: the newest of anyone's
     assert ui.last_entry_text(tmp_path / "missing", ["rv"]) == ""
@@ -152,3 +146,41 @@ def test_row_last_changed_ignores_text_only_edits(tmp_path):
     (tmp_path / "changes.jsonl").write_text("\n".join(json.dumps(r) for r in log) + "\n")
     stamps = audit.row_last_changed(tmp_path, "contributions.csv", ["profile", "year", "category"])
     assert stamps[("rv", 2026, "mfs")].month == 7
+
+
+# Hand-edited files: typos are refused, and .env is read exactly.
+
+@pytest.mark.parametrize("year", [2206, 2026.5, 26])
+def test_mistyped_year_is_refused_everywhere(year):
+    profile = models.Profile(key="rv", name="Rv", birth_year=1998, forward_increment_pct=5,
+                             default_target={"mfs": 100})
+    config = models.Config(categories=["mfs"])
+    income = pd.DataFrame([{"profile": "rv", "year": year, "month": 1, "salary": 1, "bonus": 0,
+                            "other": 0, "job_change": 0}])
+    row = pd.DataFrame([{"profile": "rv", "year": year, "category": "mfs", "amount": 1, "notes": "", "pct": 100}])
+    with pytest.raises(ValueError, match="year that looks wrong"):
+        storage.validate_income(income, [profile])
+    with pytest.raises(ValueError, match="year that looks wrong"):
+        storage.validate_contributions(row, config, [profile])
+    with pytest.raises(ValueError, match="year that looks wrong"):
+        storage.validate_targets(row, config, [profile])
+
+
+@pytest.mark.parametrize("column, value", [("month", 1.5), ("month", 13), ("job_change", 2)])
+def test_income_refuses_a_bad_month_or_job_change(column, value):
+    profile = models.Profile(key="rv", name="Rv", birth_year=1998, forward_increment_pct=5,
+                             default_target={"mfs": 100})
+    row = {"profile": "rv", "year": 2026, "month": 1, "salary": 1, "bonus": 0, "other": 0, "job_change": 0}
+    with pytest.raises(ValueError, match=column):
+        storage.validate_income(pd.DataFrame([{**row, column: value}]), [profile])
+
+
+def test_env_uses_exactly_data_dir(tmp_path, monkeypatch):
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir(), new.mkdir()
+    monkeypatch.setattr(storage, "REPO_ROOT", tmp_path)
+    (tmp_path / ".env").write_text(f'DATA_DIR_OLD={old}\n# DATA_DIR={old}\nDATA_DIR = "{new}"\n')
+    assert storage.data_dir() == new
+    (tmp_path / ".env").write_text("DATA_DIR=\n")
+    with pytest.raises(KeyError, match="not set"):
+        storage.data_dir()

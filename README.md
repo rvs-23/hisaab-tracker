@@ -3,9 +3,8 @@
 A local Streamlit app for two people that replaced a finance-tracking Excel.
 It answers one question: **did we invest what the plan said this year?** So it
 tracks **contributions vs goal**. You enter income; the budget, the goal, and
-the plan-vs-actual comparison are derived from it. Balances are never entered.
-The one place money is grown at an assumed return is the House fund
-projection, and it's labelled as a projection.
+the plan-vs-actual comparison are derived from it. Balances are never entered,
+and money is never grown at an assumed return.
 
 New here? **[docs/how-it-works.md](docs/how-it-works.md)** is the 5-minute,
 no-jargon guide.
@@ -19,7 +18,9 @@ uv run streamlit run app.py   # http://localhost:8501/?profile=rv
 uv run pytest                 # tests
 ```
 
-Python ≥ 3.14. `app.py` is the entry point; pages are wired with `st.navigation`.
+Python 3.14, pinned in `.python-version` so a system upgrade can't break the
+environment. The app listens on `localhost` only (`.streamlit/config.toml`).
+`app.py` is the entry point; pages are wired with `st.navigation`.
 
 ## Data
 
@@ -28,12 +29,12 @@ committed), re-read from disk on every render. No database, no caching.
 
 | File | What it holds | Written by |
 |---|---|---|
-| `config.yaml` | `categories`, optional `expected_return_pct` | hand |
+| `config.yaml` | `categories` | hand |
 | `profiles/<key>.yaml` | `name, birth_year, forward_increment_pct, default_target` | hand |
 | `income.csv` | monthly `salary / bonus / other`, `job_change` flag | Income page |
-| `contributions.csv` | what was invested, per year and category, with `notes` (shown as Details) and `last_change` | Investments page, importer |
+| `contributions.csv` | what was invested, per year and category, with `notes`, `last_change` and the hidden `details` record | Investments page, importer |
 | `targets.csv` | per-year target-allocation overrides | Budget page |
-| `adjustments.csv` | `opening_corpus`, `emergency_fund` per person | Dashboard, Investments |
+| `adjustments.csv` | `opening_corpus`, `emergency_fund` per person | Investments |
 | `changes.jsonl` | append-only audit log of every save | every save |
 
 The minimum to start is `config.yaml` + one profile; scaffold both with
@@ -44,13 +45,17 @@ numeric, non-negative (except income's *other*, which may go negative for a
 tax payment or clawback), known categories and profiles, no duplicates, and %s
 that sum to 100. Each CSV is replaced atomically (temp file + `os.replace`).
 Each accepted save then appends the rows added and removed to `changes.jsonl`.
-If only that audit write fails, the page says *saved, but not audited*. Editors
-also check whether the data on disk changed since you opened them (say, from
-another tab). If it did, they reload instead of overwriting.
+If only that audit write fails, the page says *saved, but not audited*. Every
+editor also checks whether the data on disk changed since it opened (say, from
+another tab). If you hadn't typed anything it refreshes quietly; if you had, it
+reloads with a warning instead of overwriting.
 
 **Zerodha import:** `uv run python scripts/import_tradebook.py <tradebook.csv>
---profile <key> --year <year>` collapses one year of fills into a single net
-(buys − sells) contribution row. It uses the same validation and audit path.
+--profile <key> --year <year>` collapses one year of fills into one net
+(buys − sells) contribution row per category. Fund units on the stock segment
+are recognised by ISIN (`INF…`), so gold, silver and liquid ETFs go to Gold or
+arbitrage / debt, not stocks. F&O and other segments are refused. It uses the
+same validation and audit path.
 Add `--dry-run` to preview or `--replace` to overwrite an existing row.
 
 **Zerodha summary:** `uv run python scripts/zerodha_summary.py <tradebook.csv>...`
@@ -65,8 +70,8 @@ sticks across pages. There's no switcher and no name on screen; each person
 has their own accent colours. Year pickers run from 2023 to the current year.
 
 `?profile=household` (teal) is both people combined. It isn't a profile file;
-it sums the real people. It only reads, so its nav is just Dashboard and
-House fund: income, budget and investments are edited per person.
+it sums the real people. It only reads, so its only page is the
+Dashboard: income, budget and investments are edited per person.
 
 Every page shows, under its title, when that person (or, for the household,
 anyone) last saved data, from `changes.jsonl`.
@@ -76,10 +81,9 @@ anyone) last saved data, from `changes.jsonl`.
 | Page | Question it answers | Writes |
 |---|---|---|
 | **Dashboard** | Where am I overall? What's needed to be on plan by December, tiles, the year-on-year journey, your mix vs the plan, health nudges | nothing |
-| **Income** | What did I earn? 12-month grid per year; a new year pre-fills last year's salary | `income.csv` |
+| **Income** | What did I earn? 12-month grid per year; a new year pre-fills last year's latest salary | `income.csv` |
 | **Budget** | How does income split, and where should the investment go? | `targets.csv` (allocation editor) |
 | **Investments** | Record what went in; how does it compare with the plan? | `contributions.csv`, emergency fund held, opening corpus |
-| **House fund** (household) | At this pace, what's our corpus each year (2024–2034)? What must we invest monthly for a down payment of ₹X Cr in Y years? | nothing (live inputs) |
 
 ## The model
 
@@ -87,8 +91,9 @@ anyone) last saved data, from `changes.jsonl`.
   by the base split (needs / wants / investment). Each later year carries last
   year's rupees forward and splits only the **raise**, by that person's
   increment split, which tilts toward investing. A year with an income drop
-  scales every bucket down proportionally. A zero-income year gets no row.
-  Projects to the current year + 3 at `forward_increment_pct`. The splits live
+  scales every bucket down proportionally. A zero-income year gets no row, and
+  neither does a past year that was never entered.
+  Projects from the current year to the current year + 3 at `forward_increment_pct`. The splits live
   in `config.py` (`DEFAULT_BASE_SPLIT`, `PROFILE_INCREMENT_SPLITS`), and the
   Budget page prints the active person's. A person can instead have a split
   per period (`PROFILE_INCREMENT_SPLIT_PERIODS`, keyed by each period's first
@@ -97,28 +102,19 @@ anyone) last saved data, from `changes.jsonl`.
   saved allocation carries forward until a newer year replaces it.
 - **Catch-up** = the lump sum that, invested today, erases every *past* year's
   shortfall in plain rupees (no growth). The current year's gap is "left to
-  go", not catch-up. Overshooting is fine.
-- **Expected return:** `expected_return_pct` in `config.yaml` is the House
-  fund's default return. Without it, the House fund uses 10%.
+  go", not catch-up. Investing beyond this year's goal pays the catch-up down
+  (`compute.left_to_invest`, used by both Dashboard and Budget). The household
+  sums what each person has left, so one person's extra never hides the
+  other's gap.
 - **Emergency fund target** = budgeted needs + investment over the last
   `EMERGENCY_FUND_MONTHS` (4) months, up to today. Each month uses its own
   year's monthly budget.
-- **Opening corpus** is money invested before tracking began. It's assumed
-  invested at the start of your first earning year, counts toward Invested
-  till date, and is grown in the House fund. It never touches the budget,
+- **Opening corpus** is money invested before tracking began. It
+  counts toward Invested till date at face value and never touches the budget,
   goal, or catch-up.
 - **Health nudges** appear only when something needs a look: no income this
-  year, investing under half the elapsed-year pace, no emergency fund recorded,
+  year, a past year never entered, investing under half the elapsed-year pace, no emergency fund recorded,
   or this year's mix ≥ 15 points off target.
-- **House fund** shows the corpus at the end of each year, 2024–2034
-  (`HOUSE_FUND_YEARS`). Past years are what was built: contributions grown at
-  the return, plus the opening corpus. From this year on: that corpus grown,
-  plus a combined monthly investment that grows yearly. EPF, PPF and NPS
-  (`HOUSE_FUND_EXCLUDED`) are left out. Each year is also shown in today's
-  money at the inflation input. A reverse calculation at the bottom takes a
-  down payment (today's prices, inflated to the buying year) and a number of
-  years, and gives the monthly investment needed. All inputs are live; nothing
-  is saved.
 
 ## Code layout
 
@@ -132,7 +128,7 @@ Flat modules at the root:
 | `audit.py` | the `changes.jsonl` log |
 | `compute.py` | the financial model, pure functions |
 | `ui.py` | Streamlit helpers: formatting, tiles, theme, save messages |
-| `views/` | the five pages |
+| `views/` | the four pages |
 | `scripts/` | data-folder scaffold, Zerodha importer and summary |
 | `tests/` | ₹-exact model tests + headless page renders (`AppTest`) |
 

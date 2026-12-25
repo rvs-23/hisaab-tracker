@@ -54,6 +54,12 @@ def test_no_current_year_income_fires(rv, no_contrib, no_targets, no_adjustments
     assert any(f == "No 2026 income entered yet." for f in findings)
 
 
+def test_skipped_past_year_fires(rv, no_contrib, no_targets, no_adjustments):
+    income = pd.concat([_income_row(2023), _income_row(2026)])
+    findings = compute.health_checks(rv, income, no_targets, no_contrib, no_adjustments, today=TODAY)
+    assert any(f.startswith("No income entered for 2024, 2025") for f in findings)
+
+
 def test_current_year_income_present_does_not_fire(rv, no_contrib, no_targets, no_adjustments):
     income = _income_row(2026)
     findings = compute.health_checks(rv, income, no_targets, no_contrib, no_adjustments, today=TODAY)

@@ -26,7 +26,6 @@ STRIP_TEXT = GRAPHITE
 SAND = "#dfe4e8"  # neutral income bar
 NEEDS = "#b9c0c7"  # the "needs" slice of the budget split
 CHART_TEXT = "#6b7280"  # muted grey for in-chart labels (YoY growth etc.)
-MARKER = "#64748b"  # slate chart markers (job-change triangle)
 FONT = "Inter"
 
 # Per-person accent pair: (primary = actuals/current, secondary = planned/
@@ -46,17 +45,6 @@ PROFILE_ACCENTS = {
 # from all the people, so it never appears in any CSV's profile column.
 HOUSEHOLD_KEY = "household"
 
-# House fund defaults. The years shown are fixed: two actual years for context,
-# then the projection.
-HOUSE_FUND_YEARS = (2024, 2034)
-HOUSE_FUND_GROWTH_PCT = 5.0  # yearly growth of the monthly investment
-# Retirement money is left out of the House fund corpus: provident funds and
-# NPS can't be drawn for a down payment.
-HOUSE_FUND_EXCLUDED = ["epf", "ppf", "nps"]
-HOUSE_FUND_INFLATION_PCT = 7.0  # default for showing future rupees in today's money
-# The realistic down payment leaves this share of the corpus invested, so buying
-# the house doesn't empty every account (2026-11-02).
-HOUSE_FUND_KEEP_PCT = 30.0
 DEFAULT_ACCENTS = (GRAPHITE, STEEL)
 
 # Budget model. The anchor year (first earning year) splits income 50/30/20
@@ -108,8 +96,15 @@ CATEGORY_LABELS = {
     "gold_metals": "Gold",
     "debt_funds": "Mutual funds (arbitrage / debt)",
 }
+# Column heads for the allocation plan, where every category sits side by side.
+CATEGORY_SHORT = {
+    "us_market": "US", "indian_stocks": "Stocks", "mfs": "MF eq", "fixed_deposit": "FD",
+    "gold_metals": "Gold", "debt_funds": "Debt",
+}
 
 # Mutual funds that hold safe money rather than shares (2026-11-02). The
 # tradebook importer files these under debt_funds instead of mfs.
-DEBT_FUND = (r"\b(?:ARBITRAGE|LIQUID|OVERNIGHT|MONEY MARKET|ULTRA SHORT|SHORT DURATION|"
-             r"LOW DURATION|CORPORATE BOND|BANKING (?:AND|&) PSU|GILT|DYNAMIC BOND)\b")
+# "Equity savings" and "tax savings" funds hold shares, so they don't count.
+DEBT_FUND = (r"\b(?:ARBITRAGE|LIQUID|OVERNIGHT|MONEY MARKET|DEBT|BOND|GILT|DURATION|ULTRA SHORT|"
+             r"SHORT TERM|FLOATING RATE|FLOATER|CREDIT RISK|BANKING (?:AND|&) PSU|"
+             r"(?<!EQUITY )(?<!TAX )SAVINGS FUND)\b")

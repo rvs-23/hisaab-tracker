@@ -38,7 +38,7 @@ from models import Profile
 BUDGET_COLUMNS = [
     "year", "age", "total_income", "yoy", "job_change", "needs", "wants", "investment",
     "monthly_needs", "monthly_wants", "monthly_investment",
-    "invested_this_year", "cumulative_invested", "is_projected",
+    "cumulative_invested", "is_projected",
 ]
 
 
@@ -76,10 +76,11 @@ def budget_series(profile: Profile, income: pd.DataFrame, today: dt.date | None 
     monthly needs/wants/investment via the anchor + increment philosophy, with a
     running cumulative invested.
 
-    Beyond the entered years, projects forward to current year + 3: income grows
-    by forward_increment_pct and each projected raise splits per the person's
-    increment split like any
-    other increment. Projected rows carry is_projected=True.
+    Beyond the entered years, projects from the current year to current year + 3:
+    income grows by forward_increment_pct and each projected raise splits per the
+    person's increment split like any other increment. Projected rows carry
+    is_projected=True. A *past* year without income is never projected: a guessed
+    goal would show up as a shortfall nobody had (see ``missing_income_years``).
 
     Zero-income years get no budget row: the anchor is the first *earning* year
     (an all-zero earlier year must not steal the anchor split from the real
@@ -121,7 +122,6 @@ def budget_series(profile: Profile, income: pd.DataFrame, today: dt.date | None 
                 "monthly_needs": round(amt["needs"] / 12),
                 "monthly_wants": round(amt["wants"] / 12),
                 "monthly_investment": round(amt["investment"] / 12),
-                "invested_this_year": round(amt["investment"]),
                 "cumulative_invested": round(cumulative),
                 "is_projected": projected,
             }
@@ -138,12 +138,11 @@ def budget_series(profile: Profile, income: pd.DataFrame, today: dt.date | None 
     if prev_total is None:  # no earning years at all
         return pd.DataFrame(columns=BUDGET_COLUMNS)
 
-    horizon = (today or dt.date.today()).year + PROJECTION_YEARS_AHEAD
-    # Project from the last year that got a row: a trailing zero-income year
-    # was skipped above and is projected like any year after it.
-    year, total = out[-1]["year"], prev_total
-    while year < horizon:
-        year += 1
+    this_year = (today or dt.date.today()).year
+    total = prev_total
+    # From the last year that got a row (a current year saved as all zeros was
+    # skipped above, and is projected), but never a year that's already past.
+    for year in range(max(out[-1]["year"] + 1, this_year), this_year + PROJECTION_YEARS_AHEAD + 1):
         total = total * (1 + profile.forward_increment_pct / 100)
         add_year(year, total, projected=True, job_change=False)
 
@@ -182,12 +181,13 @@ def allocation_plan(profile: Profile, targets: pd.DataFrame, years: list[int],
     return pd.DataFrame(rows)
 
 
-def target_rows_from_plan(profile: Profile, plan: pd.DataFrame,
-                          categories: list[str]) -> pd.DataFrame:
+def target_rows_from_plan(profile: Profile, plan: pd.DataFrame, categories: list[str],
+                          previous: dict[str, float] | None = None) -> pd.DataFrame:
     """Turns a year-by-year plan back into targets rows, saving a year only
-    when its mix differs from the one before it (or, for the first year, from
-    the person's default), since a saved year carries forward anyway."""
-    rows, previous = [], dict(profile.default_target)
+    when its mix differs from the one before it, since a saved year carries
+    forward anyway. ``previous`` is the mix in force before the plan's first
+    year (default: the person's default target)."""
+    rows, previous = [], dict(profile.default_target if previous is None else previous)
     for _, r in plan.sort_values("year").iterrows():
         mix = {c: float(r[c]) for c in categories if float(r[c]) > 0}
         if mix != {c: float(v) for c, v in previous.items() if float(v) > 0}:
@@ -301,19 +301,6 @@ def emergency_fund_target(profile: Profile, income: pd.DataFrame, year: int | No
     return float(sum(monthly.get(y, 0) for y in years))
 
 
-def corpus_vintage_year(income: pd.DataFrame, contributions: pd.DataFrame,
-                        profile_key: str) -> int | None:
-    """The assumed vintage of a person's opening corpus (pre-tracking
-    investments): the start of their first tracked year, i.e. the earliest
-    year with any earning income or contribution rows. All-zero income years
-    (a baseline) don't count. ``None`` if they have no data at all to anchor it to."""
-    inc = income[income["profile"] == profile_key]
-    earning = annual_income(inc)
-    earning = earning[earning[INCOME_COMPONENTS].sum(axis=1) > 0]
-    years = available_years(earning[["profile", "year"]], contributions, profile_key)
-    return years[0] if years else None
-
-
 def emergency_fund_actual(adjustments: pd.DataFrame, profile_key: str) -> float:
     """Returns the emergency fund a person actually holds (hand-entered), or
     ``0.0`` if none is recorded (see ``storage.load_adjustments``)."""
@@ -323,6 +310,16 @@ def emergency_fund_actual(adjustments: pd.DataFrame, profile_key: str) -> float:
         (adjustments["profile"] == profile_key) & (adjustments["field"] == "emergency_fund")
     ]
     return float(rows.iloc[0]["value"]) if not rows.empty else 0.0
+
+
+def current_salary(income: pd.DataFrame, profile_key: str, year: int) -> float:
+    """The last monthly salary entered in ``year``, ``0.0`` if there is none.
+
+    What a new year starts from: a mid-year raise would be diluted by the
+    year's average."""
+    rows = income[(income["profile"] == profile_key) & (income["year"] == year)
+                  & (income["salary"] > 0)]
+    return float(rows.sort_values("month").iloc[-1]["salary"]) if not rows.empty else 0.0
 
 
 def elapsed_year_fraction(today: dt.date | None = None) -> float:
@@ -361,17 +358,43 @@ def catch_up_amount(profile: Profile, income: pd.DataFrame, targets: pd.DataFram
     in plain rupees: no growth (2026-11-02, Rv: a shortfall and returns are
     different things). A surplus in one year nets against a shortfall in
     another. The current year is deliberately excluded — its gap is "still to
-    go this year", not catch-up. Never below zero, and investing more than this
-    (overshooting the goal) is fine.
+    go this year", not catch-up. So is a year whose income was never entered:
+    its goal is unknown, so what went in can't be called a surplus either.
+    Never below zero, and investing more than this (overshooting the goal) is fine.
     """
     c = contributions[contributions["profile"] == profile.key]
     gap = 0.0
-    for y in available_years(income, contributions, profile.key):
-        if y >= today_year:
-            continue
+    entered = income.loc[income["profile"] == profile.key, "year"].astype(int).unique()
+    for y in entered[entered < today_year]:
         gap += sum(expected_contributions(profile, income, targets, y).values())
         gap -= float(c.loc[c["year"] == y, "amount"].sum())
     return max(0.0, gap)
+
+
+def left_to_invest(profile: Profile, income: pd.DataFrame, targets: pd.DataFrame,
+                   contributions: pd.DataFrame, today_year: int) -> tuple[float, float]:
+    """What one person still has to invest to be on plan by December.
+
+    Investing beyond this year's goal pays down the past years' shortfall.
+
+    Returns:
+        ``(this_year, past)``: what's left of this year's goal, and what's
+        left of the past shortfall after any overshoot this year.
+    """
+    goal = sum(expected_contributions(profile, income, targets, today_year).values())
+    mine = contributions[(contributions["profile"] == profile.key) & (contributions["year"] == today_year)]
+    gap = goal - float(mine["amount"].sum())
+    past = catch_up_amount(profile, income, targets, contributions, today_year)
+    return max(0.0, gap), max(0.0, past + min(0.0, gap))
+
+
+def missing_income_years(profile: Profile, income: pd.DataFrame, today_year: int) -> list[int]:
+    """Years from the first entered one up to ``today_year`` with no income rows.
+
+    Past ones have no goal, so any shortfall in them is unknown, not zero.
+    """
+    entered = set(income.loc[income["profile"] == profile.key, "year"].astype(int))
+    return [y for y in range(min(entered), today_year + 1) if y not in entered] if entered else []
 
 
 def _default_fmt(value: float) -> str:
@@ -390,7 +413,7 @@ def health_checks(profile: Profile, income: pd.DataFrame, targets: pd.DataFrame,
     nothing, when the list is empty). Four checks, run independently (any
     number may fire at once):
 
-      1. The current year has no income rows at all.
+      1. The current year has no income rows at all, or a past year was skipped.
       2. The current year's investing is badly behind pace: what's gone in
          so far is under half of the elapsed-year share of the goal, and the
          year is at least 3 months in (``elapsed_year_fraction`` ≥ 0.25) —
@@ -420,6 +443,10 @@ def health_checks(profile: Profile, income: pd.DataFrame, targets: pd.DataFrame,
     mine_income = income[income["profile"] == profile.key]
     if mine_income[mine_income["year"] == year].empty:
         findings.append(f"No {year} income entered yet.")
+    skipped = [y for y in missing_income_years(profile, income, year) if y < year]
+    if skipped:
+        findings.append(f"No income entered for {', '.join(map(str, skipped))}, so any shortfall "
+                        "from then isn't counted.")
 
     year_goal = sum(expected_contributions(profile, income, targets, year).values())
     if year_goal > 0 and elapsed_year_fraction(today) >= 0.25:
@@ -456,135 +483,3 @@ def health_checks(profile: Profile, income: pd.DataFrame, targets: pd.DataFrame,
                 )
 
     return findings
-
-
-def corpus_at(profiles: list[Profile], income: pd.DataFrame, contributions: pd.DataFrame,
-              adjustments: pd.DataFrame, year: int, rate_pct: float,
-              exclude: list[str] | None = None) -> float:
-    """The given people's corpus at the end of ``year``, at ``rate_pct``.
-
-    Every contribution recorded up to ``year`` (except ``exclude``
-    categories), grown from its year to ``year``, plus each person's opening
-    corpus grown from their first tracked year. A projection from
-    contributions, not a market value.
-    """
-    keys = [p.key for p in profiles]
-    mine = contributions[contributions["profile"].isin(keys) & (contributions["year"] <= year)
-                         & ~contributions["category"].isin(exclude or [])]
-    total = sum(float(r.amount) * (1 + rate_pct / 100) ** (year - int(r.year))
-                for r in mine.itertuples())
-    for p in profiles:
-        opening = opening_corpus(adjustments, p.key)
-        vintage = corpus_vintage_year(income, contributions, p.key)
-        if opening and vintage is not None and year >= vintage:
-            total += opening * (1 + rate_pct / 100) ** (year - vintage)
-    return total
-
-
-def monthly_goal(profiles: list[Profile], income: pd.DataFrame, targets: pd.DataFrame,
-                 year: int, exclude: list[str] | None = None) -> float:
-    """The plan's combined monthly investment for ``year``: each person's goal
-    per category, summed, without the ``exclude`` categories, divided by 12."""
-    exclude = set(exclude or [])
-    return sum(v for p in profiles
-               for c, v in expected_contributions(p, income, targets, year).items()
-               if c not in exclude) / 12
-
-
-def monthly_pace(profiles: list[Profile], contributions: pd.DataFrame,
-                 today: dt.date | None = None, exclude: list[str] | None = None) -> float:
-    """The combined monthly investment this year: recorded so far, scaled to a
-    full year, divided by 12.
-
-    Contributions carry no date, so this assumes Investments are up to date: a
-    year recorded only through July reads low in October.
-    """
-    today = today or dt.date.today()
-    keys = [p.key for p in profiles]
-    recorded = contributions.loc[
-        contributions["profile"].isin(keys) & (contributions["year"] == today.year)
-        & ~contributions["category"].isin(exclude or []), "amount"
-    ].sum()
-    # At least a month in, so a January SIP isn't scaled up to an absurd pace.
-    return float(recorded) / max(elapsed_year_fraction(today), 1 / 12) / 12
-
-
-def corpus_by_year(profiles: list[Profile], income: pd.DataFrame, contributions: pd.DataFrame,
-                   adjustments: pd.DataFrame, first_year: int, last_year: int, monthly: float,
-                   pace_growth_pct: float, rate_pct: float, inflation_pct: float,
-                   today: dt.date | None = None, exclude: list[str] | None = None) -> pd.DataFrame:
-    """The corpus at the end of each year from ``first_year`` to ``last_year``.
-
-    Past years are what was actually built (``corpus_at``). From the current
-    year on, it's today's corpus grown at ``rate_pct`` plus investing
-    ``monthly`` (×12 a year, the rest of this year first), growing
-    ``pace_growth_pct`` a year. ``todays_money`` deflates each year's total by
-    ``inflation_pct`` a year back to the current year.
-
-    Returns:
-        One row per year: ``year``, ``total``, ``invested_by_now`` (the corpus
-        already built, grown), ``new_savings`` (from now on, grown),
-        ``todays_money`` and ``is_projected``.
-    """
-    today = today or dt.date.today()
-    rows = []
-    for year in range(first_year, min(last_year, today.year - 1) + 1):
-        built = corpus_at(profiles, income, contributions, adjustments, year, rate_pct, exclude)
-        rows.append({"year": year, "invested_by_now": built, "new_savings": 0.0, "is_projected": False})
-    if last_year >= today.year:
-        now = corpus_at(profiles, income, contributions, adjustments, today.year, rate_pct, exclude)
-        ahead = house_fund(now, 12 * monthly, pace_growth_pct, rate_pct, last_year - today.year, today)
-        for r in ahead.itertuples():
-            rows.append({"year": r.year, "invested_by_now": r.from_today, "new_savings": r.new_savings,
-                         "is_projected": r.year > today.year})
-    df = pd.DataFrame(rows)
-    df["total"] = df["invested_by_now"] + df["new_savings"]
-    df["todays_money"] = df["total"] / (1 + inflation_pct / 100) ** (df["year"] - today.year)
-    return df[["year", "total", "invested_by_now", "new_savings", "todays_money", "is_projected"]]
-
-
-def monthly_needed(corpus_now: float, target: float, year: int, pace_growth_pct: float,
-                   rate_pct: float, today: dt.date | None = None) -> float:
-    """The monthly investment, starting now, that reaches ``target`` by the end of ``year``.
-
-    The pot is linear in the pace (``house_fund``), so the answer is the
-    target minus today's corpus grown, divided by what one rupee a month
-    (growing ``pace_growth_pct`` a year) adds up to. Zero if today's corpus
-    alone gets there.
-    """
-    today = today or dt.date.today()
-    n = year - today.year
-    base = house_fund(corpus_now, 0, pace_growth_pct, rate_pct, n, today).iloc[-1]["available"]
-    per_rupee = house_fund(0, 12, pace_growth_pct, rate_pct, n, today).iloc[-1]["available"]
-    return max(0.0, (target - base) / per_rupee) if per_rupee else 0.0
-
-
-def house_fund(corpus_today: float, pace: float, pace_growth_pct: float, rate_pct: float,
-               years_ahead: int, today: dt.date | None = None,
-               inflation_pct: float = 0.0) -> pd.DataFrame:
-    """The pot at the end of each year from now on: ``corpus_today`` plus a growing pace.
-
-    The current year gets the rest of its pace (the elapsed share is assumed
-    already in ``corpus_today``). Each later year grows the pot at
-    ``rate_pct`` and adds that year's pace, which itself grows at
-    ``pace_growth_pct``. Yearly compounding, contributions landing at year end.
-
-    Returns:
-        One row per year: ``year``, ``available`` (the whole pot),
-        ``from_today`` (today's corpus grown), ``new_savings`` (the rest) and
-        ``todays_money`` (``available`` deflated by ``inflation_pct`` a year
-        back to the current year, i.e. what it buys at today's prices).
-    """
-    today = today or dt.date.today()
-    growth = 1 + rate_pct / 100
-    existing = corpus_today
-    saved = pace * (1 - elapsed_year_fraction(today))
-    rows = [{"year": today.year, "from_today": existing, "new_savings": saved}]
-    for i in range(1, years_ahead + 1):
-        existing *= growth
-        saved = saved * growth + pace * (1 + pace_growth_pct / 100) ** i
-        rows.append({"year": today.year + i, "from_today": existing, "new_savings": saved})
-    df = pd.DataFrame(rows)
-    df["available"] = df["from_today"] + df["new_savings"]
-    df["todays_money"] = df["available"] / (1 + inflation_pct / 100) ** (df["year"] - today.year)
-    return df[["year", "available", "from_today", "new_savings", "todays_money"]]

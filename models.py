@@ -34,7 +34,7 @@ class Profile(BaseModel):
 
         Summing to 100 alone lets a typo through — -20% here and 120% there
         balances arithmetically but is not an allocation anyone can hold, and
-        it would quietly skew every expected-return calculation.
+        it would quietly skew every goal.
         """
         if not self.default_target:
             raise ValueError("default_target must list at least one category")
@@ -54,12 +54,9 @@ class Config(BaseModel):
 
     Attributes:
         categories: The shared asset-class vocabulary.
-        expected_return_pct: Optional expected annual return (% p.a.), the
-            House fund's default return. Absent, the House fund uses 10%.
     """
 
     categories: list[str]
-    expected_return_pct: float | None = None
 
     @model_validator(mode="after")
     def _sane_household_settings(self) -> "Config":
@@ -69,7 +66,4 @@ class Config(BaseModel):
         duplicates = sorted({c for c in self.categories if self.categories.count(c) > 1})
         if duplicates:
             raise ValueError(f"categories has duplicates: {', '.join(duplicates)}")
-        rate = self.expected_return_pct
-        if rate is not None and not 0 <= rate <= 30:
-            raise ValueError(f"expected_return_pct must be 0-30, got {rate}")
         return self

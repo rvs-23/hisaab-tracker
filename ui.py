@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 from contextlib import contextmanager
 
 import pandas as pd
@@ -18,7 +19,7 @@ from audit import last_entry
 from models import Profile
 from config import (  # re-exported for views
     CARD_BG, CARD_BORDER, CATEGORY_LABELS, CHART_TEXT, DEFAULT_ACCENTS,
-    GRID, HOUSEHOLD_KEY, INK, MARKER, MUTED, NEEDS, ON_TRACK_PCT, PROFILE_ACCENTS, SAND,
+    GRID, HOUSEHOLD_KEY, INK, MUTED, NEEDS, ON_TRACK_PCT, PROFILE_ACCENTS, SAND,
     STRIP_BORDER, STRIP_BG, STRIP_TEXT,
 )
 
@@ -142,7 +143,8 @@ def inr_axis(fig, max_value: float, axis: str = "y", step: float | None = None,
     tickvals = [lo]
     while tickvals[-1] < max_value:
         tickvals.append(tickvals[-1] + step)
-    ticktext = [inr_short(v) for v in tickvals]
+    # Round ticks read better bare: ₹10L, not ₹10.0L.
+    ticktext = [re.sub(r"\.0+(?=L|Cr)", "", inr_short(v)) for v in tickvals]
     # hoverformat stops Plotly's default SI hover ("2.5M"); full rupees with
     # separators is the best d3 can do (no lakh grouping in its locale).
     kwargs = dict(tickvals=tickvals, ticktext=ticktext, hoverformat=",.0f")
@@ -193,6 +195,12 @@ def accent_secondary() -> str:
     return st.session_state.get("_accent_secondary", DEFAULT_ACCENTS[1])
 
 
+def planned_fill() -> str:
+    """Bar fill for planned money: the secondary accent, lightened so the plan
+    recedes behind the actual bar beside it. Fills only, never text."""
+    return tint(accent_secondary(), 0.45)
+
+
 def _set_accents(profile_key: str) -> None:
     """Stores the active person's accent pair so views and helpers can read it."""
     primary, secondary = PROFILE_ACCENTS.get(profile_key, DEFAULT_ACCENTS)
@@ -209,13 +217,13 @@ _ROOT_VARS = (
 
 
 def inject_theme() -> None:
-    """Loads the Inter font and defines the CSS variables our custom HTML uses."""
+    """Defines the CSS variables and classes our custom HTML uses (the font is
+    set by ``.streamlit/config.toml``)."""
     st.markdown(
         f"<style>"
-        f"@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');"
         f":root{{{_ROOT_VARS}}}"
-        f"html, body, .stApp, [class*='css'], button, input, textarea, select "
-        f"{{font-family:'Inter',-apple-system,sans-serif !important;}}"
+        # Streamlit leaves 6rem above the title; 1.5rem still clears its toolbar.
+        f"[data-testid='stMainBlockContainer']{{padding-top:1.5rem;padding-bottom:4rem}}"
         f"h1,h2,h3{{letter-spacing:-0.01em;}}"
         f".ht{{border-collapse:collapse;width:100%;font-size:{FS_BODY}}}"
         f".ht th{{text-align:right;color:var(--muted);font-weight:600;padding:6px 10px;border-bottom:1px solid var(--card-border)}}"
@@ -226,14 +234,21 @@ def inject_theme() -> None:
         # metric tiles: one shared class so a row of tiles reads as one clean
         # header — uniform min-height regardless of how many sub-lines each has
         f".tile{{border:1px solid var(--card-border);border-radius:12px;padding:14px 16px;"
-        f"background:var(--card-bg);height:100%;min-height:8.6rem;display:flex;flex-direction:column}}"
+        f"background:var(--card-bg);height:100%;min-height:8rem;display:flex;flex-direction:column;"
+        # cancels the -1rem Streamlit puts under every markdown block, which
+        # otherwise butts tiles against whatever comes next
+        f"margin-bottom:1rem}}"
+        # the (?) of a tile sits inside its corner instead of beside it, so every
+        # tile in a row is the same width; a chart title's sits right after its text
+        f".stMarkdown:has(.tile),.stMarkdown:has(.tile)>div{{position:relative;width:100%}}"
+        f".stMarkdown:has(.tile):has(label) .lbl{{padding-right:1.4rem}}"
+        f".stMarkdown:has(.tile) label{{position:absolute;top:12px;right:12px;margin:0}}"
+        f".stMarkdown:has(.ct)>div{{justify-content:flex-start;align-items:center;gap:.4rem}}"
+        f".stMarkdown:has(.ct) [data-testid='stMarkdownContainer']{{width:auto;flex:0 1 auto;margin-bottom:0}}"
         f".tile .lbl{{font-size:{FS_LABEL};color:var(--muted);text-transform:uppercase;"
         f"letter-spacing:.05em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}"
         f".tile .val{{font-weight:700;margin-top:3px;line-height:1.1}}"
         f".tile .sub{{font-size:{FS_CAPTION};color:var(--muted);margin-top:3px}}"
-        # slimmer sidebar — only while expanded, so collapsing actually
-        # returns the width to the main area
-        f"section[data-testid='stSidebar'][aria-expanded='true']{{width:212px!important;min-width:212px!important}}"
         # bigger brand: st.logo caps the height; let it grow (stacked logo fits the slim rail)
         f"[data-testid='stLogo'],[data-testid='stSidebarLogo']{{height:3rem!important;width:auto!important}}"
         f"</style>",
@@ -253,7 +268,7 @@ def inject_accent(primary: str) -> None:
     st.markdown(
         f"<style>"
         f":root, .stApp {{--primary-color:{primary};}}"
-        f"[data-testid='stBaseButton-primary']{{background-color:{primary}!important;"
+        f"[data-testid='stBaseButton-primary']:not(:disabled){{background-color:{primary}!important;"
         f"border-color:{primary}!important}}"
         f"[data-testid='stBaseButton-primary']:hover{{filter:brightness(.93)}}"
         f"a,a:visited{{color:{primary}}}"
@@ -350,7 +365,7 @@ def chart_title(text: str, help: str = "") -> None:
     # the HTML sanitizer strips ``title``, so the old (i) glyph never showed
     # anything on hover.
     st.markdown(
-        f"<div style='font-weight:600;font-size:{FS_TITLE};color:var(--text);"
+        f"<div class='ct' style='font-weight:600;font-size:{FS_TITLE};color:var(--text);"
         f"margin:.5rem 0 .4rem'>{text}</div>",
         unsafe_allow_html=True,
         help=help or None,
@@ -411,39 +426,73 @@ def slice_sig(df: pd.DataFrame, columns: list[str]) -> tuple:
     ))
 
 
-def seed_slice_sig(seed_key: str, sig: tuple) -> None:
-    """Records a slice's fingerprint the first time its editor is drawn.
+def version_key(seed_key: str) -> str:
+    """The session key holding an editor's version; suffix its widget key with it."""
+    return f"{seed_key}__ver"
 
-    Call once when the editor opens; the value is what ``stale_since_open``
-    compares the on-disk data against at save time. Re-seeding on every rerun
-    would defeat the check, so it only writes when the key is absent.
+
+def has_edits(widget_key: str) -> bool:
+    """Whether a ``data_editor`` holds typed changes (edited, added or deleted rows)."""
+    return any((st.session_state.get(widget_key) or {}).values())
+
+
+def reopen(seed_key: str, reset_keys: tuple[str, ...] = ()) -> None:
+    """Makes an editor start over from disk on its next draw.
+
+    Bumping the version gives the widget a new key, so edits the browser still
+    holds for the old one can't be applied on top of the new rows.
+
+    Args:
+        seed_key: Session key of the editor's opening fingerprint.
+        reset_keys: Session keys holding the editor's own copy of the data.
     """
-    if seed_key not in st.session_state:
-        st.session_state[seed_key] = sig
+    for key in (seed_key, *reset_keys):
+        st.session_state.pop(key, None)
+    st.session_state[version_key(seed_key)] = st.session_state.get(version_key(seed_key), 0) + 1
 
 
-def stale_since_open(seed_key: str, current_sig: tuple, label: str,
+def track_disk(seed_key: str, sig, label: str, touched: bool,
+               reset_keys: tuple[str, ...] = ()) -> None:
+    """Keeps an open editor level with the data on disk. Call before drawing it.
+
+    Records the fingerprint of what the editor opened on. If the disk has
+    changed since (another tab, an import), an editor nobody has typed in
+    refreshes quietly; one with edits warns and reloads (``stale_since_open``).
+
+    Args:
+        seed_key: Session key for the fingerprint.
+        sig: Fingerprint of the rows on disk now (``slice_sig``, or a value).
+        label: Human name of what changed, for the warning.
+        touched: Whether the editor holds unsaved edits.
+        reset_keys: Session keys holding the editor's own copy of the data.
+    """
+    if st.session_state.get(seed_key, sig) != sig:
+        if touched:
+            stale_since_open(seed_key, sig, label, reset_keys)
+        reopen(seed_key, reset_keys)
+    st.session_state[seed_key] = sig
+
+
+def stale_since_open(seed_key: str, current_sig, label: str,
                      reset_keys: tuple[str, ...] = ()) -> bool:
     """Returns True if the on-disk slice changed since the editor opened.
 
     The guard every multi-tab save needs: two tabs (or two people) editing the
     same slice would otherwise silently overwrite each other. On a conflict it
-    warns, drops the seed, and reruns so the page reloads the newer data — the
-    caller should stop before writing.
+    warns, reopens the editor, and reruns so the page reloads the newer data;
+    the caller should stop before writing.
 
     Args:
-        seed_key: The key ``seed_slice_sig`` stored the opening fingerprint under.
-        current_sig: ``slice_sig`` of the same slice read fresh from disk now.
+        seed_key: The key ``track_disk`` stored the opening fingerprint under.
+        current_sig: Fingerprint of the same slice read fresh from disk now.
         label: Human name of what changed, for the warning ("2025's contributions").
-        reset_keys: Session keys holding the editor's own copy of the data, dropped
-            too so the editor really does reload from disk.
+        reset_keys: Session keys holding the editor's own copy of the data.
     """
     seeded = st.session_state.get(seed_key)
     if seeded is not None and seeded != current_sig:
         flash("warning", f"{label} changed on disk since you opened this. Reloaded with "
                          "the newer data, so please redo your edit.")
-        for key in (seed_key, *reset_keys):
-            st.session_state.pop(key, None)
+        reopen(seed_key, reset_keys)
         st.rerun()
         return True
     return False
@@ -469,18 +518,17 @@ def saved(message: str = "Saved.") -> None:
     st.rerun()
 
 
-def save_failed(exc: Exception, reset_keys: tuple[str, ...] = ()) -> None:
+def save_failed(exc: Exception, seed_key: str, reset_keys: tuple[str, ...] = ()) -> None:
     """Reports a failed save honestly.
 
     ``storage.AuditLogError`` means the CSV *was* written and only its audit
     record failed, so it must not read as "Not saved" — the page reloads with
-    the new data and says the change went through unaudited. ``reset_keys``
-    (the editor's seed and grid) are dropped in that case, as after any save,
-    so the next save doesn't see a false conflict.
+    the new data and says the change went through unaudited. The editor is
+    reopened in that case, as after any save, so the next save doesn't see a
+    false conflict.
     """
     if isinstance(exc, storage.AuditLogError):
-        for key in reset_keys:
-            st.session_state.pop(key, None)
+        reopen(seed_key, reset_keys)
         flash("warning", f"Saved, but the audit log (changes.jsonl) could not be written: {exc}")
         st.rerun()
     st.error(f"Not saved: {exc}")
@@ -507,7 +555,7 @@ def edit_card(title: str):
 
 # Where each data file is edited, for the "last entry" line.
 FILE_PAGES = {"income.csv": "Income", "contributions.csv": "Investments",
-              "targets.csv": "Budget", "adjustments.csv": "Adjustments"}
+              "targets.csv": "Budget", "adjustments.csv": "Investments"}
 
 
 def last_entry_text(root, profile_keys: list[str], today=None) -> str:
@@ -609,7 +657,9 @@ def page_header(title: str, profiles, root=None, allow_household: bool = False):
 
     if st.query_params.get("profile") == HOUSEHOLD_KEY and not allow_household:
         # A per-person page opened as the household (say, the URL's profile was
-        # edited here): its overview is the household Dashboard.
+        # edited here): its overview is the household Dashboard. Switching pages
+        # clears the URL's parameters, so the choice has to be remembered first.
+        st.session_state["active_profile"] = HOUSEHOLD_KEY
         try:
             st.switch_page("views/dashboard.py")
         except st.errors.StreamlitAPIException:

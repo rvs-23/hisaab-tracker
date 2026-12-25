@@ -10,9 +10,9 @@ from audit import row_last_changed
 from config import EMERGENCY_FUND_MONTHS
 from ui import (
     GRID, ON_TRACK_PCT, accent_primary, accent_secondary, chart_title, edit_card,
-    inr_axis, inr_short, load_all, metric_tile, page_header,
-    pretty_category, save_failed, saved, section, seed_slice_sig, slice_sig,
-    stale_since_open, style_fig, year_picker,
+    has_edits, inr_axis, inr_short, load_all, metric_tile, page_header, planned_fill,
+    pretty_category, reopen, save_failed, saved, section, slice_sig,
+    stale_since_open, style_fig, track_disk, version_key, year_picker,
 )
 
 d = load_all()
@@ -24,6 +24,7 @@ if d.income[d.income["profile"] == active.key].empty:
     st.info("No data yet. Add income first.")
     st.stop()
 year = year_picker(compute.selectable_years(d.income, d.contributions, active.key))
+
 
 def contrib_slice(df):
     """This person's rows for the picked year, from ``df``."""
@@ -41,14 +42,16 @@ with edit_card(f"Record what you invested in {year}"):
     # Same instrument order as the Budget allocation table.
     order = {c: i for i, c in enumerate(d.config.categories)}
     mine = mine.sort_values("category", key=lambda s: s.map(order))
-    seed_slice_sig(seed_key, slice_sig(mine, sig_cols))  # what disk held when this grid opened
+    grid_key = f"contrib_{active.key}_{year}"
+    track_disk(seed_key, slice_sig(mine, sig_cols), f"{year}'s contributions",
+               touched=has_edits(f"{grid_key}__{st.session_state.get(version_key(seed_key), 0)}"))
     # An all-blank text column reads back as float, and the editor needs text.
     # Cast after the fingerprint: blanks become <NA>, which would never match
     # the fresh read at save time.
     text_cols = ["notes", "last_change", "details"]
     mine[text_cols] = mine[text_cols].astype("string")
-    # Read-only, from the audit log; never saved (the save keeps CONTRIB_COLUMNS only).
-    # Read-only, from the plan: this year's goal for each instrument.
+    # Two read-only columns, never saved (the save keeps CONTRIB_COLUMNS only):
+    # this year's goal from the plan, and the last change from the audit log.
     goal = compute.expected_contributions(active, d.income, d.targets, year)
     mine["target"] = [round(goal.get(c, 0.0)) for c in mine["category"]]
     stamps = row_last_changed(d.root, "contributions.csv", ["profile", "year", "category"])
@@ -59,12 +62,13 @@ with edit_card(f"Record what you invested in {year}"):
     edited = st.data_editor(
         mine.reset_index(drop=True),
         num_rows="dynamic", hide_index=True, width="stretch",
-        key=f"contrib_{active.key}_{year}",
+        key=f"{grid_key}__{st.session_state.get(version_key(seed_key), 0)}",
         # `details` (the Q&A record) rides along unseen, so a save keeps it.
         column_order=["category", "amount", "target", "updated", "last_change", "notes"],
         column_config={
             "category": st.column_config.SelectboxColumn(
-                "Category", options=d.config.categories, format_func=pretty_category, required=True),
+                "Category", options=d.config.categories, format_func=pretty_category, required=True,
+                width=190),
             "amount": st.column_config.NumberColumn("Amount (₹)", required=True, format="localized"),
             "target": st.column_config.NumberColumn(
                 "Target (₹)", disabled=True, format="localized",
@@ -75,10 +79,10 @@ with edit_card(f"Record what you invested in {year}"):
                 help="When this row's amount last changed, from the audit log. Blank "
                      "for rows entered before the log existed."),
             "last_change": st.column_config.TextColumn(
-                "What changed", help="The latest update, e.g. '+60k SIP in Oct'. "
+                "What changed", width="medium", help="The latest update, e.g. '+60k SIP in Oct'. "
                                      "Overwrite it each time you change the amount."),
             "notes": st.column_config.TextColumn(
-                "Notes", help="What this amount holds: funds, stocks, accounts."),
+                "Notes", width="large", help="What this amount holds: funds, stocks, accounts."),
         },
     )
     if st.button("Save contributions", key=f"save_contrib_{active.key}_{year}", type="primary"):
@@ -94,10 +98,10 @@ with edit_card(f"Record what you invested in {year}"):
             combined = pd.concat([others, mine_now], ignore_index=True)[storage.CONTRIB_COLUMNS]
             storage.validate_contributions(combined, d.config, d.profiles)
             storage.save_contributions(d.root, combined)
-            st.session_state.pop(seed_key, None)
+            reopen(seed_key)
             saved()
         except Exception as exc:
-            save_failed(exc, reset_keys=(seed_key,))
+            save_failed(exc, seed_key)
 
 pva = compute.plan_vs_actual(active, d.income, d.targets, d.contributions, year)
 emergency_fund = compute.emergency_fund_target(active, d.income, year)
@@ -114,21 +118,22 @@ asc = pva.sort_values("shortfall", ascending=False)
 f = go.Figure()
 labels = [pretty_category(x) for x in asc["category"]]
 gap = [f"{'over' if v >= 0 else 'short'} by {inr_short(abs(v))}" for v in asc["shortfall"]]
-f.add_bar(y=labels, x=asc["expected"], name="Planned", orientation="h", marker_color=SECONDARY,
+f.add_bar(y=labels, x=asc["expected"], name="Planned", orientation="h", marker_color=planned_fill(),
           text=[inr_short(v) for v in asc["expected"]], textposition="outside")
 f.add_bar(y=labels, x=asc["actual"], name="Actual", orientation="h", marker_color=PRIMARY,
           text=[inr_short(v) for v in asc["actual"]], textposition="outside",
           customdata=gap, hovertemplate="%{y}: %{text} (%{customdata})<extra></extra>")
 f.update_traces(cliponaxis=False)
-f.update_layout(barmode="group")
+f.update_layout(barmode="group", legend_traceorder="reversed")  # the bars' order, top to bottom
 # Headroom so the outside labels on the longest bar stay inside the plot.
-inr_axis(f, 1.15 * max(asc["expected"].max(), asc["actual"].max()), axis="x", minor=4)
+top = max(asc["expected"].max(), asc["actual"].max(), 1)
+inr_axis(f, 1.15 * top, axis="x", minor=4)
 style_fig(f)
-f.update_xaxes(showgrid=True, gridcolor=GRID)
+f.update_xaxes(showgrid=True, gridcolor=GRID, range=[0, 1.2 * top])
 f.update_yaxes(showgrid=False)
 st.plotly_chart(f, width="stretch", config={"displayModeBar": False})
 
-ef_sub = f"Needs + investment budget for the last {EMERGENCY_FUND_MONTHS} months"
+ef_sub = f"your needs + investment budget for the last {EMERGENCY_FUND_MONTHS} months"
 ef_actual = compute.emergency_fund_actual(d.adjustments, active.key)
 
 goal_pct = compute.pct_goal_achieved(pva)
@@ -153,57 +158,41 @@ metric_tile(cols[2], "Emergency-fund goal", inr_short(emergency_fund),
             help=f"The target ({ef_sub})."
                  + (" The sub-line is the buffer you actually hold, entered below." if is_current else ""))
 
-if is_current:
-    with st.expander("Update emergency fund"):
-        st.caption("The cash/liquid buffer you actually hold. Audited like any other save.")
-        new_ef = st.number_input("Emergency fund held (₹)", min_value=0, value=int(ef_actual),
-                                 step=10000, key=f"ef_{active.key}")
-        st.caption(f"= {inr_short(new_ef)}")
-        if st.button("Save", key=f"save_ef_{active.key}", type="primary"):
+
+def adjustment_editor(title: str, caption: str, label: str, field: str, value: float, key: str) -> None:
+    """An expander that edits one of this person's saved amounts (``adjustments.csv``)."""
+    input_key, seed_key = f"{key}_{active.key}", f"{key}_{active.key}_seed"
+    opened = st.session_state.get(seed_key, int(value))
+    track_disk(seed_key, int(value), label, reset_keys=(input_key,),
+               touched=st.session_state.get(input_key, opened) != opened)
+    with st.expander(title):
+        st.caption(caption)
+        new = st.number_input(f"{label} (₹)", min_value=0, value=int(value), step=10000, key=input_key)
+        st.caption(f"= {inr_short(new)}")
+        if st.button("Save", key=f"save_{input_key}", type="primary"):
             try:
+                # Fresh read, so the other rows in the same file aren't reverted.
                 fresh = storage.load_adjustments(d.root, d.profiles)
-                others = fresh[
-                    ~((fresh["profile"] == active.key) & (fresh["field"] == "emergency_fund"))
-                ]
-                rows = pd.DataFrame([{"profile": active.key, "field": "emergency_fund", "value": new_ef}])
+                others = fresh[~((fresh["profile"] == active.key) & (fresh["field"] == field))]
+                rows = pd.DataFrame([{"profile": active.key, "field": field, "value": new}])
                 rows = rows[rows["value"] > 0]  # zero means "nothing recorded"
                 merged = pd.concat([others, rows], ignore_index=True)[storage.ADJUSTMENTS_COLUMNS]
                 storage.validate_adjustments(merged, d.profiles)
                 storage.save_adjustments(d.root, merged)
+                reopen(seed_key)
                 saved()
             except Exception as exc:
-                save_failed(exc)
-st.write("")
+                save_failed(exc, seed_key)
 
-st.caption(f"The emergency-fund goal above is {EMERGENCY_FUND_MONTHS} months of your budgeted needs plus investment."
-           + (" What you actually hold goes in the expander above." if is_current else ""))
+
+if is_current:
+    adjustment_editor("Update emergency fund",
+                      "The cash/liquid buffer you actually hold. Audited like any other save.",
+                      "Emergency fund held", "emergency_fund", ef_actual, key="ef")
 
 # The opening corpus is set once, so it sits at the very bottom, out of the way.
-opening = compute.opening_corpus(d.adjustments, active.key)
-with st.expander("Invested before tracking"):
-    st.caption(
-        "Money you'd already invested before you started tracking here. It's added to "
-        "Invested till date on the Dashboard at face value. The House fund also counts "
-        "it, grown from the start of your first earning year."
-    )
-    new_opening = st.number_input(
-        "Invested before tracking (₹)", min_value=0, value=int(opening), step=10000,
-        key=f"opening_corpus_{active.key}",
-    )
-    st.caption(f"= {inr_short(new_opening)}")
-    if st.button("Save", key=f"save_opening_{active.key}", type="primary"):
-        try:
-            # Fresh read so the emergency-fund row (same file, different field)
-            # isn't reverted by this save.
-            fresh = storage.load_adjustments(d.root, d.profiles)
-            others = fresh[
-                ~((fresh["profile"] == active.key) & (fresh["field"] == "opening_corpus"))
-            ]
-            rows = pd.DataFrame([{"profile": active.key, "field": "opening_corpus", "value": new_opening}])
-            rows = rows[rows["value"] > 0]  # a zero corpus is just "nothing recorded"
-            merged = pd.concat([others, rows], ignore_index=True)[storage.ADJUSTMENTS_COLUMNS]
-            storage.validate_adjustments(merged, d.profiles)
-            storage.save_adjustments(d.root, merged)
-            saved()
-        except Exception as exc:
-            save_failed(exc)
+adjustment_editor("Invested before tracking",
+                  "Money you'd already invested before you started tracking here. It's added to "
+                  "Invested till date on the Dashboard at face value.",
+                  "Invested before tracking", "opening_corpus",
+                  compute.opening_corpus(d.adjustments, active.key), key="opening_corpus")

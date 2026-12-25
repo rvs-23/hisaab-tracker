@@ -260,23 +260,6 @@ def test_emergency_fund_adjustment_field_accepted(rv):
 
 # Opening corpus (pre-tracking investments).
 
-def test_corpus_vintage_is_first_tracked_year(income, contributions):
-    """Vintage is per person: the earliest year with any income or
-    contribution row — not a shared global year."""
-    cheeni_income = pd.DataFrame([
-        {"profile": "cheeni", "year": 2024, "month": 1, "salary": 900000, "bonus": 0, "other": 0, "job_change": 0},
-    ])
-    combined_income = pd.concat([income, cheeni_income], ignore_index=True)
-    assert compute.corpus_vintage_year(combined_income, contributions, "rv") == 2023
-    assert compute.corpus_vintage_year(combined_income, contributions, "cheeni") == 2024
-
-
-def test_corpus_vintage_none_with_no_data(rv):
-    no_income = pd.DataFrame(columns=storage.INCOME_COLUMNS)
-    no_contrib = pd.DataFrame(columns=storage.CONTRIB_COLUMNS)
-    assert compute.corpus_vintage_year(no_income, no_contrib, "rv") is None
-
-
 def test_opening_corpus_reads_the_named_profile_field():
     adjustments = pd.DataFrame([
         {"profile": "rv", "field": "opening_corpus", "value": 2000000},
@@ -530,98 +513,11 @@ def test_save_adjustments_appends_audit_log(tmp_path, rv):
     assert len(rec["added"]) == 1 and rec["added"][0]["value"] == 2000000
     assert rec["removed"] == []
 
-def test_house_fund_compounds_corpus_and_growing_pace():
-    """Jan 1 2026 → almost the whole year's pace is still to come."""
-    df = compute.house_fund(corpus_today=1_000_000, pace=100_000, pace_growth_pct=10,
-                            rate_pct=10, years_ahead=2, today=dt.date(2026, 7, 2))
-    rest = 100_000 * (1 - compute.elapsed_year_fraction(dt.date(2026, 7, 2)))
-    assert df["year"].tolist() == [2026, 2027, 2028]
-    assert df.loc[0, "new_savings"] == pytest.approx(rest)
-    assert df.loc[1, "new_savings"] == pytest.approx(rest * 1.1 + 110_000)
-    assert df.loc[2, "new_savings"] == pytest.approx((rest * 1.1 + 110_000) * 1.1 + 121_000)
-    assert df.loc[2, "from_today"] == pytest.approx(1_210_000)
-    assert (df["available"] == df["from_today"] + df["new_savings"]).all()
-
-
-def test_corpus_at_counts_everything_up_to_the_year(rv):
-    income = pd.DataFrame([{"profile": "rv", "year": 2024, "month": 1, "salary": 100,
-                            "bonus": 0, "other": 0, "job_change": 0}])
-    contrib = pd.DataFrame([
-        {"year": 2024, "profile": "rv", "category": "mfs", "amount": 100_000, "notes": None},
-        {"year": 2024, "profile": "rv", "category": "ppf", "amount": 50_000, "notes": None},
-        {"year": 2026, "profile": "rv", "category": "mfs", "amount": 70_000, "notes": None},
-    ])
-    adj = pd.DataFrame([{"profile": "rv", "field": "opening_corpus", "value": 50_000}])
-    # 2025: the 2026 row isn't in yet; opening corpus from its 2024 vintage.
-    assert compute.corpus_at([rv], income, contrib, adj, 2025, 10) == pytest.approx(200_000 * 1.1)
-    assert compute.corpus_at([rv], income, contrib, adj, 2026, 10) == pytest.approx(200_000 * 1.21 + 70_000)
-
-
-def test_monthly_pace_is_this_years_recorded_amount_per_month(rv):
-    contrib = pd.DataFrame([
-        {"year": 2026, "profile": "rv", "category": "mfs", "amount": 50_000, "notes": None},
-        {"year": 2026, "profile": "rv", "category": "ppf", "amount": 70_000, "notes": None},
-        {"year": 2025, "profile": "rv", "category": "mfs", "amount": 80_000, "notes": None},
-    ])
-    today = dt.date(2026, 7, 2)
-    assert compute.monthly_pace([rv], contrib, today) == pytest.approx(
-        120_000 / compute.elapsed_year_fraction(today) / 12)
-
-
-def test_corpus_by_year_joins_actual_past_to_the_projection(rv):
-    income = pd.DataFrame([{"profile": "rv", "year": 2024, "month": 1, "salary": 100,
-                            "bonus": 0, "other": 0, "job_change": 0}])
-    contrib = pd.DataFrame([{"year": 2024, "profile": "rv", "category": "mfs", "amount": 100_000, "notes": None}])
-    adj = pd.DataFrame(columns=storage.ADJUSTMENTS_COLUMNS)
-    today = dt.date(2026, 7, 2)
-    df = compute.corpus_by_year([rv], income, contrib, adj, 2024, 2027, monthly=10_000,
-                                pace_growth_pct=0, rate_pct=10, inflation_pct=5, today=today).set_index("year")
-    assert list(df.index) == [2024, 2025, 2026, 2027]
-    assert df.loc[2025, "total"] == pytest.approx(110_000)
-    assert not df.loc[2025, "is_projected"] and df.loc[2027, "is_projected"]
-    rest = 120_000 * (1 - compute.elapsed_year_fraction(today))
-    assert df.loc[2026, "total"] == pytest.approx(121_000 + rest)
-    assert df.loc[2027, "todays_money"] == pytest.approx(df.loc[2027, "total"] / 1.05)
-
-
-def test_house_fund_todays_money_deflates_by_inflation():
-    df = compute.house_fund(corpus_today=1_000_000, pace=0, pace_growth_pct=0, rate_pct=10,
-                            years_ahead=2, today=dt.date(2026, 7, 2), inflation_pct=6)
-    assert df.loc[0, "todays_money"] == pytest.approx(1_000_000)
-    assert df.loc[2, "todays_money"] == pytest.approx(1_210_000 / 1.06 ** 2)
-
-
 def test_months_left_counts_the_current_month():
     assert compute.months_left(dt.date(2026, 10, 27)) == 3
     assert compute.month_span(dt.date(2026, 10, 27)) == "Oct–Dec"
     assert compute.months_left(dt.date(2026, 12, 1)) == 1
     assert compute.month_span(dt.date(2026, 12, 1)) == "Dec"
-
-
-def test_monthly_needed_hits_the_target_exactly():
-    today = dt.date(2026, 7, 2)
-    need = compute.monthly_needed(1_000_000, 5_000_000, 2030, 5, 10, today)
-    got = compute.house_fund(1_000_000, 12 * need, 5, 10, 4, today).iloc[-1]["available"]
-    assert got == pytest.approx(5_000_000)
-    assert compute.monthly_needed(10_000_000, 5_000_000, 2030, 5, 10, today) == 0.0
-
-
-def test_corpus_at_can_leave_out_retirement_money(rv):
-    income = pd.DataFrame(columns=storage.INCOME_COLUMNS)
-    contrib = pd.DataFrame([
-        {"year": 2026, "profile": "rv", "category": "mfs", "amount": 100, "notes": None},
-        {"year": 2026, "profile": "rv", "category": "ppf", "amount": 50, "notes": None},
-    ])
-    adj = pd.DataFrame(columns=storage.ADJUSTMENTS_COLUMNS)
-    assert compute.corpus_at([rv], income, contrib, adj, 2026, 10, exclude=["ppf"]) == 100
-
-
-def test_monthly_goal_sums_the_plan_without_retirement(rv, income, targets):
-    """The House fund default: both people's goal per category, retirement left out, / 12."""
-    goal = compute.expected_contributions(rv, income, targets, 2025)
-    expected = sum(v for c, v in goal.items() if c not in ("epf", "ppf", "nps")) / 12
-    assert compute.monthly_goal([rv], income, targets, 2025, ["epf", "ppf", "nps"]) == pytest.approx(expected)
-    assert compute.monthly_goal([rv], income, targets, 2025) == pytest.approx(sum(goal.values()) / 12)
 
 
 def test_a_new_split_period_leaves_earlier_years_alone(rv, monkeypatch):
@@ -663,14 +559,63 @@ def test_trailing_zero_income_year_is_still_projected(rv):
     assert bs.loc[2026, "is_projected"]
 
 
-def test_corpus_vintage_ignores_zero_income_years():
-    income = pd.DataFrame([
-        {"profile": "rv", "year": 2022, "month": 1, "salary": 0, "bonus": 0, "other": 0, "job_change": 0},
-        {"profile": "rv", "year": 2025, "month": 1, "salary": 100, "bonus": 0, "other": 0, "job_change": 0},
-    ])
-    assert compute.corpus_vintage_year(income, pd.DataFrame(columns=storage.CONTRIB_COLUMNS), "rv") == 2025
+def test_current_salary_is_the_latest_month_not_the_average():
+    """A new year starts from today's salary; an average dilutes a mid-year raise."""
+    income = pd.DataFrame([{"profile": "rv", "year": 2026, "month": m, "salary": s, "bonus": 0, "other": 0,
+                            "job_change": 0} for m, s in ((12, 688_000), (1, 423_076), (8, 538_460))])
+    assert compute.current_salary(income, "rv", 2026) == 688_000
+    assert compute.current_salary(income, "rv", 2025) == 0
 
 
-def test_monthly_pace_is_not_inflated_in_early_january(rv):
-    contrib = pd.DataFrame([{"year": 2027, "profile": "rv", "category": "mfs", "amount": 60_000, "notes": None}])
-    assert compute.monthly_pace([rv], contrib, dt.date(2027, 1, 2)) == pytest.approx(60_000)
+# What's left to invest, and years without income.
+
+def _income(*rows):
+    return pd.DataFrame([{"profile": p, "year": y, "month": 1, "salary": s, "bonus": 0, "other": 0,
+                          "job_change": 0} for p, y, s in rows])
+
+
+def _invested(*rows):
+    return pd.DataFrame([{"year": y, "profile": p, "category": "mfs", "amount": a, "notes": None}
+                         for p, y, a in rows], columns=["year", "profile", "category", "amount", "notes"])
+
+
+@pytest.mark.parametrize("invested, left", [
+    (0, (200_000, 200_000)),  # this year's goal, and 2025's shortfall
+    (150_000, (50_000, 200_000)),
+    (200_000, (0, 200_000)),
+    (300_000, (0, 100_000)),  # going past this year's goal pays the shortfall down
+    (400_000, (0, 0)),
+    (900_000, (0, 0)),
+])
+def test_left_to_invest_lets_an_overshoot_pay_down_the_past(rv, targets, invested, left):
+    income = _income(("rv", 2025, 1_000_000), ("rv", 2026, 1_000_000))
+    got = compute.left_to_invest(rv, income, targets, _invested(("rv", 2026, invested)), 2026)
+    assert got == pytest.approx(left)
+
+
+def test_a_past_year_without_income_has_no_goal(rv, targets):
+    """Saved as zero or never entered, 2025 gets no guessed goal, so no shortfall."""
+    paid_2024 = _invested(("rv", 2024, 200_000))
+    today = dt.date(2026, 6, 1)
+    for income in (_income(("rv", 2024, 1_000_000), ("rv", 2025, 0)), _income(("rv", 2024, 1_000_000))):
+        years = compute.budget_series(rv, income, today=today)["year"].tolist()
+        assert years == [2024, 2026, 2027, 2028, 2029]
+        assert compute.catch_up_amount(rv, income, targets, paid_2024, 2026) == 0
+
+
+def test_a_never_entered_year_is_reported_and_is_not_a_surplus(rv, targets):
+    income = _income(("rv", 2024, 1_000_000), ("rv", 2026, 1_000_000))
+    assert compute.missing_income_years(rv, income, 2027) == [2025, 2027]
+    assert compute.missing_income_years(rv, income.iloc[:0], 2027) == []
+    # 2024 is 2L short; money put into the unknown 2025 mustn't hide that.
+    assert compute.catch_up_amount(rv, income, targets, _invested(("rv", 2025, 500_000)), 2026) == 200_000
+
+
+def test_first_plan_year_is_compared_with_the_mix_before_it(rv):
+    """An older saved mix carries into the grid, so going back to the default is a change."""
+    plan = compute.allocation_plan(rv, pd.DataFrame(columns=storage.TARGETS_COLUMNS), [2024, 2025],
+                                   list(rv.default_target))
+    assert compute.target_rows_from_plan(rv, plan, list(rv.default_target)).empty
+    rows = compute.target_rows_from_plan(rv, plan, list(rv.default_target), previous={"mfs": 100.0})
+    assert rows["year"].unique().tolist() == [2024]
+    assert dict(zip(rows["category"], rows["pct"])) == rv.default_target

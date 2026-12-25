@@ -39,3 +39,11 @@ def test_by_month_and_date_range(tmp_path, capsys):
     assert zs.main([str(path), "--from", "2026-08-01", "--by", "month"]) == 0
     out = capsys.readouterr().out
     assert "2026-08" in out and "2026-07" not in out
+
+
+def test_an_id_reused_on_another_day_or_exchange_is_a_different_trade(tmp_path):
+    path = write(tmp_path, "eq.csv", "INFY,I1,2026-01-05,NSE,EQ,EQ,buy,1,100,77\n"
+                                     "INFY,I1,2026-02-05,NSE,EQ,EQ,buy,1,100,77\n"
+                                     "INFY,I1,2026-02-05,BSE,EQ,EQ,buy,1,100,77\n")
+    df, dropped = zs.load_tradebooks([path])
+    assert dropped == 0 and df["value"].sum() == 300
