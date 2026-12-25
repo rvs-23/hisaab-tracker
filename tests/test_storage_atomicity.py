@@ -53,11 +53,6 @@ def test_config_rejects_empty_or_duplicated_categories():
         models.Config(categories=["mfs", "mfs"])
 
 
-def test_config_rejects_an_implausible_return():
-    with _pytest.raises(ValidationError, match="0-30"):
-        models.Config(categories=["mfs"], expected_return_pct=95)
-
-
 # Stale-tab guard helpers (Codex #7): fingerprint a slice, detect an on-disk
 # change since an editor opened.
 

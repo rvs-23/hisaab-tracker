@@ -68,43 +68,14 @@ Top to bottom:
    fund recorded, or this year's mix drifting from target.
 
 Your **opening corpus**, the money you'd already invested before you started
-tracking (say, ₹20L before 2024), is set once at the bottom of Investments. It's
-assumed invested at the start of your first earning year, counts toward
-"Invested till date" at face value, and is grown in the House fund. It stays out
-of the budget, the goal, catch-up and plan-vs-actual.
+tracking (say, ₹20L before 2024), is set once at the bottom of Investments. It
+counts toward "Invested till date" at face value and stays out of the budget, the goal, catch-up and plan-vs-actual.
 
 On the household page, the tiles and charts add both of you together. Health
 nudges stay on each person's own page.
 
 Everywhere in the app, the **primary accent means "what actually happened"**
 and the **secondary accent means "what was planned"**.
-
-## House fund
-
-Open it with `?profile=household`. It answers: **if we keep investing like
-this, what will our corpus be at the end of each year, 2024 to 2034?** 2024 and
-2025 are what you actually built; the rest is the projection.
-
-It counts everything you've invested except EPF, PPF and NPS, which are
-retirement money and can't go toward a house. The opening corpus is included.
-
-Five inputs, all live (nothing is saved):
-
-- **Combined monthly investment:** defaults to the plan's investment goal for
-  this year for both of you (without EPF, PPF and NPS), divided by 12. The
-  caption under it shows what you actually invest.
-- **It grows:** how much more you invest each year as income rises (5%).
-- **Return:** growth on everything (10%).
-- **Inflation** (7%): the dashed line and the "today's money" figures show what
-  each year's corpus would buy at today's prices.
-- **Keep invested** (30%): the **realistic down payment** is the corpus minus
-  this share, so buying the house doesn't empty every account.
-
-At the bottom, **Plan a down payment** works backwards: enter a down payment in
-today's crores and how many years away, and it shows the monthly investment
-needed (keeping the same share invested), how that compares with what you
-invest now, and the realistic down payment your current pace gets you. The amount is grown by inflation to the buying year, since
-house prices rise too. Registration and stamp duty aren't included.
 
 ## What to do, and when
 

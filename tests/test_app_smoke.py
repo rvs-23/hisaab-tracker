@@ -14,7 +14,6 @@ PAGES = [
     "views/income.py",
     "views/budget_projection.py",
     "views/investments.py",
-    "views/house_fund.py",
 ]
 
 TARGET = (
@@ -78,9 +77,8 @@ def test_page_renders_without_errors(page, profile, fake_data_dir):
     assert not at.error, [e.value for e in at.error]
 
 
-@pytest.mark.parametrize("page", ["views/dashboard.py", "views/house_fund.py"])
-def test_household_pages_render(page, fake_data_dir):
-    at = AppTest.from_file(str(REPO_ROOT / page), default_timeout=20)
+def test_household_dashboard_renders(fake_data_dir):
+    at = AppTest.from_file(str(REPO_ROOT / "views/dashboard.py"), default_timeout=20)
     at.query_params["profile"] = "household"
     at.run()
     assert not at.exception, at.exception
@@ -193,7 +191,7 @@ def test_investments_save_keeps_hidden_details(fake_data_dir):
 
 
 @pytest.mark.parametrize("page", ["views/income.py", "views/budget_projection.py",
-                                  "views/investments.py", "views/house_fund.py"])
+                                  "views/investments.py"])
 @pytest.mark.parametrize("profile", ["rv", "household"])
 def test_switching_profile_on_any_page_finds_a_page(page, profile, fake_data_dir):
     """Editing ?profile= while on any page must never hit 'Page not found':

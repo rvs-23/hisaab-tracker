@@ -182,8 +182,7 @@ opening = compute.opening_corpus(d.adjustments, active.key)
 with st.expander("Invested before tracking"):
     st.caption(
         "Money you'd already invested before you started tracking here. It's added to "
-        "Invested till date on the Dashboard at face value. The House fund also counts "
-        "it, grown from the start of your first earning year."
+        "Invested till date on the Dashboard at face value."
     )
     new_opening = st.number_input(
         "Invested before tracking (₹)", min_value=0, value=int(opening), step=10000,
