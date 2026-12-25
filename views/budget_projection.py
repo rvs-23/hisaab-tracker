@@ -8,9 +8,9 @@ import storage
 from config import CATEGORY_SHORT, DEFAULT_BASE_SPLIT, PROFILE_BASE_SPLITS
 from ui import (
     FS_BODY, FS_CAPTION, NEEDS, accent_primary, accent_secondary,
-    html_table, inr_short, load_all, metric_tile, page_header, pretty_category,
-    resync, save_failed, saved, section, seed_slice_sig, slice_sig,
-    stale_since_open, year_picker,
+    has_edits, html_table, inr_short, load_all, metric_tile, page_header, pretty_category,
+    reopen, resync, save_failed, saved, section, slice_sig,
+    stale_since_open, track_disk, version_key, year_picker,
 )
 
 CURRENT_YEAR = dt.date.today().year
@@ -135,15 +135,31 @@ plan_years = list(range(int(bs["year"].min()), CURRENT_YEAR + 5))
 plan = compute.allocation_plan(active, d.targets, plan_years, cats)
 
 
+def mine(df):  # this person's rows
+    return df["profile"] == active.key
+
+
+def plan_sig(targets):
+    """Fingerprint of everything the grid is built from: the saved rows, and
+    the years and instruments it lays out."""
+    return (slice_sig(targets[mine(targets)], ["year", "category", "pct"]), tuple(plan_years), tuple(cats))
+
+
 def with_total(df):  # the live Total column, recomputed from the % columns
     return df.assign(Total=df[cats].sum(axis=1))
 
 
 pbase = f"plan_{active.key}"
-pgkey, pvkey = f"{pbase}__grid", f"{pbase}__ver"
+pgkey, pokey, seed_key = f"{pbase}__grid", f"{pbase}__opened", f"{pbase}_seed"
+pvkey = version_key(seed_key)
+touched = pgkey in st.session_state and (
+    has_edits(f"{pbase}__{st.session_state.get(pvkey, 0)}")
+    or not st.session_state[pgkey].fillna(0).astype(float).equals(st.session_state[pokey]))
+track_disk(seed_key, plan_sig(d.targets), "The allocation plan", touched, reset_keys=(pgkey,))
 if pgkey not in st.session_state:
     st.session_state[pgkey] = with_total(plan[["year", *cats]])
-    st.session_state[pvkey] = 0
+    st.session_state[pokey] = st.session_state[pgkey].astype(float)  # as opened, before any typing
+    st.session_state.setdefault(pvkey, 0)
 plan_edited = st.data_editor(
     st.session_state[pgkey], hide_index=True, width="stretch", height="content",
     column_order=["year", "Total", *cats],
@@ -165,28 +181,22 @@ msg = (f"Must add up to 100%: {', '.join(map(str, off))}" if off
 st.markdown(f"<div style='font-size:{FS_CAPTION};" + (f"color:{PRIMARY};font-weight:600" if changed or off else "color:var(--muted)")
             + f"'>{msg}</div>", unsafe_allow_html=True)
 
-seed_key = f"{pbase}_seed"
-pmask = lambda df: df["profile"] == active.key
-seed_slice_sig(seed_key, slice_sig(d.targets[pmask(d.targets)], ["year", "category", "pct"]))
-
 if st.button("Save allocation plan", key=f"save_plan_{active.key}", type="primary", disabled=bool(off) or not changed):
     try:
         # Fresh read so the other person's targets aren't reverted, and a stale
         # guard on this person's whole plan.
         fresh = storage.load_targets(d.root, d.config, d.profiles)
-        if stale_since_open(seed_key, slice_sig(fresh[pmask(fresh)], ["year", "category", "pct"]),
-                            "the allocation plan", reset_keys=(pgkey, pvkey)):
+        if stale_since_open(seed_key, plan_sig(fresh), "The allocation plan", reset_keys=(pgkey,)):
             st.stop()
         # Saved years outside the grid's window aren't shown, so keep them. One
         # before the window is what the first shown year is compared with.
-        outside = pmask(fresh) & ~fresh["year"].isin(plan_years)
+        outside = mine(fresh) & ~fresh["year"].isin(plan_years)
         rows = compute.target_rows_from_plan(
             active, plan_edited, cats, compute.resolve_target(active, fresh[outside], plan_years[0] - 1))
-        merged = pd.concat([fresh[~pmask(fresh) | outside], rows], ignore_index=True)
+        merged = pd.concat([fresh[~mine(fresh) | outside], rows], ignore_index=True)
         storage.validate_targets(merged, d.config, d.profiles)
         storage.save_targets(d.root, merged)
-        st.session_state.pop(seed_key, None)
-        del st.session_state[pgkey]
+        reopen(seed_key, reset_keys=(pgkey,))
         saved()
     except Exception as exc:
-        save_failed(exc, reset_keys=(seed_key, pgkey, pvkey))
+        save_failed(exc, seed_key, reset_keys=(pgkey,))

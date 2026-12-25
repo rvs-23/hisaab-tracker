@@ -290,3 +290,106 @@ def test_journey_shows_this_year_before_its_income_is_entered(fake_data_dir):
     assert "income isn't entered yet" in text_of(cheeni)
     assert "income isn't entered for both of you yet" in text_of(both)
     assert "income isn't entered" not in text_of(dashboard("rv"))
+
+
+# Data that changes on disk while a page is open.
+
+def page(path, profile="rv"):
+    at = AppTest.from_file(str(REPO_ROOT / path), default_timeout=20)
+    at.query_params["profile"] = profile
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+def warnings_of(at):
+    return " ".join(w.value for w in at.warning)
+
+
+def test_an_old_tab_cannot_overwrite_a_newer_emergency_fund(fake_data_dir):
+    path = fake_data_dir / "adjustments.csv"
+    path.write_text("profile,field,value\nrv,emergency_fund,100000\n")
+    old, untouched = page("views/investments.py"), page("views/investments.py")
+    old.number_input(key="ef_rv").set_value(150_000).run()
+    path.write_text("profile,field,value\nrv,emergency_fund,300000\n")  # another tab saves
+    old.button(key="save_ef_rv").click().run()
+    assert "changed on disk" in warnings_of(old)
+    assert "300000" in path.read_text()
+    assert old.number_input(key="ef_rv").value == 300_000
+    untouched.button(key="save_ef_rv").click().run()  # nothing typed: it just catches up
+    assert "300000" in path.read_text() and "changed on disk" not in warnings_of(untouched)
+    # And the next edit saves without a false conflict.
+    old.number_input(key="ef_rv").set_value(350_000)
+    old.button(key="save_ef_rv").click().run()
+    old.number_input(key="ef_rv").set_value(360_000)
+    old.button(key="save_ef_rv").click().run()
+    assert "360000" in path.read_text()
+
+
+def test_new_year_follows_a_corrected_salary(fake_data_dir):
+    write_years(fake_data_dir, [("rv", 2024, 100_000)], [])
+    at = page("views/income.py")
+    at.selectbox[0].set_value(2025).run()
+    assert set(at.session_state["inc_rv_2025_grid"]["salary"]) == {100_000}
+    write_years(fake_data_dir, [("rv", 2024, 120_000)], [])
+    at.selectbox[0].set_value(2024).run()
+    assert at.session_state["inc_rv_2024_grid"]["salary"].iloc[0] == 120_000  # quietly refreshed
+    at.selectbox[0].set_value(2025).run()
+    assert set(at.session_state["inc_rv_2025_grid"]["salary"]) == {120_000}
+    assert not at.warning
+
+
+def test_new_year_keeps_what_was_typed_when_last_years_salary_changes(fake_data_dir):
+    write_years(fake_data_dir, [("rv", 2024, 100_000)], [])
+    at = page("views/income.py")
+    at.selectbox[0].set_value(2025).run()
+    typed = at.session_state["inc_rv_2025_grid"].copy()
+    typed.loc[2, "bonus"] = 50_000
+    at.session_state["inc_rv_2025_grid"] = typed
+    write_years(fake_data_dir, [("rv", 2024, 120_000)], [])
+    at.run()
+    assert at.session_state["inc_rv_2025_grid"].loc[2, "bonus"] == 50_000
+
+
+def test_income_with_edits_warns_and_reloads(fake_data_dir):
+    write_years(fake_data_dir, [("rv", 2024, 100_000)], [])
+    at = page("views/income.py")
+    at.selectbox[0].set_value(2024).run()
+    typed = at.session_state["inc_rv_2024_grid"].copy()
+    typed.loc[2, "bonus"] = 50_000
+    at.session_state["inc_rv_2024_grid"] = typed
+    write_years(fake_data_dir, [("rv", 2024, 120_000)], [])
+    at.button(key="inc_rv_2024_save").click().run()
+    assert "changed on disk" in warnings_of(at)
+    assert at.session_state["inc_rv_2024_grid"]["salary"].iloc[0] == 120_000
+    assert "120000" in (fake_data_dir / "income.csv").read_text()
+
+
+def test_budget_grid_follows_the_disk(fake_data_dir):
+    at = page("views/budget_projection.py")
+    (fake_data_dir / "targets.csv").write_text("profile,year,category,pct\nrv,2024,mfs,100\n")
+    at.run()
+    grid = at.session_state["plan_rv__grid"].set_index("year")
+    assert grid.loc[2024, "mfs"] == 100
+    assert "In sync with saved data" in text_of(at)
+
+
+def test_budget_survives_an_earlier_year_being_added(fake_data_dir):
+    write_years(fake_data_dir, [("rv", 2025, 1_000_000)], [])
+    at = page("views/budget_projection.py")
+    write_years(fake_data_dir, [("rv", 2024, 900_000), ("rv", 2025, 1_000_000)], [])
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["plan_rv__grid"]["year"].min() == 2024
+
+
+def test_investments_untouched_table_catches_up_without_a_conflict(fake_data_dir):
+    write_years(fake_data_dir, [("rv", 2024, 1_000_000)], [("rv", 2024, 100)])
+    at = page("views/investments.py")
+    at.selectbox[0].set_value(2024).run()
+    write_years(fake_data_dir, [("rv", 2024, 1_000_000)], [("rv", 2024, 999)])  # the importer runs
+    at.run()
+    at.button(key="save_contrib_rv_2024").click().run()
+    assert "changed on disk" not in warnings_of(at)
+    assert "Saved." in " ".join(s.value for s in at.success)
+    assert "999" in (fake_data_dir / "contributions.csv").read_text()

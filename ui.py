@@ -426,39 +426,73 @@ def slice_sig(df: pd.DataFrame, columns: list[str]) -> tuple:
     ))
 
 
-def seed_slice_sig(seed_key: str, sig: tuple) -> None:
-    """Records a slice's fingerprint the first time its editor is drawn.
+def version_key(seed_key: str) -> str:
+    """The session key holding an editor's version; suffix its widget key with it."""
+    return f"{seed_key}__ver"
 
-    Call once when the editor opens; the value is what ``stale_since_open``
-    compares the on-disk data against at save time. Re-seeding on every rerun
-    would defeat the check, so it only writes when the key is absent.
+
+def has_edits(widget_key: str) -> bool:
+    """Whether a ``data_editor`` holds typed changes (edited, added or deleted rows)."""
+    return any((st.session_state.get(widget_key) or {}).values())
+
+
+def reopen(seed_key: str, reset_keys: tuple[str, ...] = ()) -> None:
+    """Makes an editor start over from disk on its next draw.
+
+    Bumping the version gives the widget a new key, so edits the browser still
+    holds for the old one can't be applied on top of the new rows.
+
+    Args:
+        seed_key: Session key of the editor's opening fingerprint.
+        reset_keys: Session keys holding the editor's own copy of the data.
     """
-    if seed_key not in st.session_state:
-        st.session_state[seed_key] = sig
+    for key in (seed_key, *reset_keys):
+        st.session_state.pop(key, None)
+    st.session_state[version_key(seed_key)] = st.session_state.get(version_key(seed_key), 0) + 1
 
 
-def stale_since_open(seed_key: str, current_sig: tuple, label: str,
+def track_disk(seed_key: str, sig, label: str, touched: bool,
+               reset_keys: tuple[str, ...] = ()) -> None:
+    """Keeps an open editor level with the data on disk. Call before drawing it.
+
+    Records the fingerprint of what the editor opened on. If the disk has
+    changed since (another tab, an import), an editor nobody has typed in
+    refreshes quietly; one with edits warns and reloads (``stale_since_open``).
+
+    Args:
+        seed_key: Session key for the fingerprint.
+        sig: Fingerprint of the rows on disk now (``slice_sig``, or a value).
+        label: Human name of what changed, for the warning.
+        touched: Whether the editor holds unsaved edits.
+        reset_keys: Session keys holding the editor's own copy of the data.
+    """
+    if st.session_state.get(seed_key, sig) != sig:
+        if touched:
+            stale_since_open(seed_key, sig, label, reset_keys)
+        reopen(seed_key, reset_keys)
+    st.session_state[seed_key] = sig
+
+
+def stale_since_open(seed_key: str, current_sig, label: str,
                      reset_keys: tuple[str, ...] = ()) -> bool:
     """Returns True if the on-disk slice changed since the editor opened.
 
     The guard every multi-tab save needs: two tabs (or two people) editing the
     same slice would otherwise silently overwrite each other. On a conflict it
-    warns, drops the seed, and reruns so the page reloads the newer data — the
-    caller should stop before writing.
+    warns, reopens the editor, and reruns so the page reloads the newer data;
+    the caller should stop before writing.
 
     Args:
-        seed_key: The key ``seed_slice_sig`` stored the opening fingerprint under.
-        current_sig: ``slice_sig`` of the same slice read fresh from disk now.
+        seed_key: The key ``track_disk`` stored the opening fingerprint under.
+        current_sig: Fingerprint of the same slice read fresh from disk now.
         label: Human name of what changed, for the warning ("2025's contributions").
-        reset_keys: Session keys holding the editor's own copy of the data, dropped
-            too so the editor really does reload from disk.
+        reset_keys: Session keys holding the editor's own copy of the data.
     """
     seeded = st.session_state.get(seed_key)
     if seeded is not None and seeded != current_sig:
         flash("warning", f"{label} changed on disk since you opened this. Reloaded with "
                          "the newer data, so please redo your edit.")
-        for key in (seed_key, *reset_keys):
-            st.session_state.pop(key, None)
+        reopen(seed_key, reset_keys)
         st.rerun()
         return True
     return False
@@ -484,18 +518,17 @@ def saved(message: str = "Saved.") -> None:
     st.rerun()
 
 
-def save_failed(exc: Exception, reset_keys: tuple[str, ...] = ()) -> None:
+def save_failed(exc: Exception, seed_key: str, reset_keys: tuple[str, ...] = ()) -> None:
     """Reports a failed save honestly.
 
     ``storage.AuditLogError`` means the CSV *was* written and only its audit
     record failed, so it must not read as "Not saved" — the page reloads with
-    the new data and says the change went through unaudited. ``reset_keys``
-    (the editor's seed and grid) are dropped in that case, as after any save,
-    so the next save doesn't see a false conflict.
+    the new data and says the change went through unaudited. The editor is
+    reopened in that case, as after any save, so the next save doesn't see a
+    false conflict.
     """
     if isinstance(exc, storage.AuditLogError):
-        for key in reset_keys:
-            st.session_state.pop(key, None)
+        reopen(seed_key, reset_keys)
         flash("warning", f"Saved, but the audit log (changes.jsonl) could not be written: {exc}")
         st.rerun()
     st.error(f"Not saved: {exc}")
