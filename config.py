@@ -26,12 +26,10 @@ STRIP_TEXT = GRAPHITE
 SAND = "#dfe4e8"  # neutral income bar
 NEEDS = "#b9c0c7"  # the "needs" slice of the budget split
 CHART_TEXT = "#6b7280"  # muted grey for in-chart labels (YoY growth etc.)
-FONT = "Inter"
 
 # Per-person accent pair: (primary = actuals/current, secondary = planned/
-# projected). Profiles are told apart by colour, not a name. Picked to read on
-# both light and dark backgrounds *and* to pass WCAG AA (≥4.5:1) as small text
-# on white; the shared grays stay the neutral base.
+# projected). Profiles are told apart by colour, not a name. Picked to pass
+# WCAG AA (≥4.5:1) as small text on white, except Cheeni's pink (see PINK); the shared grays stay the neutral base.
 #   rv     → platinum monochrome (graphite + steel)
 #   cheeni → pink family (light pink + deep raspberry)
 #   household → teal family (both people combined, ?profile=household)

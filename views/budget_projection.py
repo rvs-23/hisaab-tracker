@@ -106,7 +106,7 @@ if not row.empty:
     metric_tile(cols[2], "Investment", f"{inr_short(r['monthly_investment'])}/mo", inv_sub,
                 color=SECONDARY, big=True, help=inv_help)
 
-# Target allocation lives here (moved from Actuals, 2026-07-20): right under
+# Target allocation lives here, right under
 # the monthly split, so how each monthly goal is consumed per instrument reads
 # top-down. The active mix is read-only; the year-by-year plan below edits it.
 budget_row = bs[bs["year"] == year]

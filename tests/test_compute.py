@@ -446,7 +446,7 @@ def test_edit_logs_added_and_removed(tmp_path, rv):
 
 
 def test_save_contributions_preserves_other_profile(tmp_path, rv, config):
-    """The Actuals merge-back: editing one person must not drop the other's rows."""
+    """The Investments merge-back: editing one person must not drop the other's rows."""
     cheeni = Profile(key="cheeni", name="Cheeni", birth_year=1998,
                      forward_increment_pct=5, default_target=rv.default_target)
     existing = pd.DataFrame([
