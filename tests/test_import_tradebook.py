@@ -238,3 +238,37 @@ def test_replace_keeps_details(tmp_path, data_root):
     csv = write_tradebook(tmp_path, "INFY,INE1,2024-03-01,NSE,EQ,EQ,buy,10,1500\n")
     assert imp.run(csv, "rv", 2024, None, replace=True, dry_run=False, root=data_root) == 0
     assert pd.read_csv(data_root / "contributions.csv").iloc[0]["details"] == "Q&A kept"
+
+
+@pytest.mark.parametrize("symbol, isin, segment, category", [
+    ("HDFCGOLD", "INF179KC1981", "EQ", "gold_metals"),
+    ("SETFGOLD", "INF200KA16D8", "EQ", "gold_metals"),
+    ("HDFCSILVER", "INF179KC1DI3", "EQ", "gold_metals"),
+    ("TATSILV", "INF277KA1984", "EQ", "gold_metals"),
+    ("GOLDBEES", "", "EQ", "gold_metals"),  # no ISIN: the ETF suffix still tells
+    ("SGBDE31III", "IN0020230184", "EQ", "gold_metals"),
+    ("LIQUIDBEES", "INF732E01037", "EQ", "debt_funds"),
+    ("LIQUIDCASE", "INF0R8F01034", "EQ", "debt_funds"),
+    ("NIFTYBEES", "INF204KB14I2", "EQ", "indian_stocks"),
+    ("SKYGOLD", "INE01IU01018", "EQ", "indian_stocks"),  # a jeweller, not an ETF
+    ("GOLDIAM", "INE025B01025", "EQ", "indian_stocks"),
+    ("HDFC SHORT TERM DEBT FUND - DIRECT PLAN", "INF1", "MF", "debt_funds"),
+    ("ICICI PRUDENTIAL SAVINGS FUND", "INF1", "MF", "debt_funds"),
+    ("SBI MAGNUM MEDIUM DURATION FUND", "INF1", "MF", "debt_funds"),
+    ("BHARAT BOND ETF FOF", "INF1", "MF", "debt_funds"),
+    ("HDFC EQUITY SAVINGS FUND", "INF1", "MF", "mfs"),
+    ("NIPPON INDIA GOLD SAVINGS FUND", "INF1", "MF", "gold_metals"),
+    ("PARAG PARIKH FLEXI CAP FUND", "INF1", "MF", "mfs"),
+])
+def test_each_holding_lands_in_its_category(tmp_path, symbol, isin, segment, category):
+    csv = write_tradebook(tmp_path, f"{symbol},{isin},2026-03-01,NSE,{segment},EQ,buy,1,100\n")
+    parts = imp.split_by_category(imp.read_tradebook(csv), None,
+                                  ["indian_stocks", "mfs", "gold_metals", "debt_funds"])
+    assert list(parts) == [category]
+
+
+def test_futures_and_options_are_refused(tmp_path, data_root):
+    csv = write_tradebook(tmp_path, "INFY,INE1,2026-03-01,NSE,EQ,EQ,buy,10,1500\n"
+                                    "NIFTY26DECFUT,,2026-03-01,NFO,FO,,buy,75,26000\n")
+    assert imp.run(csv, "rv", 2026, None, replace=False, dry_run=False, root=data_root) == 1
+    assert not (data_root / "contributions.csv").exists()

@@ -19,7 +19,8 @@ The category is auto-detected from the tradebook's ``segment`` column (``EQ``
 → ``indian_stocks``, ``MF`` → ``mfs``), except that gold and silver funds and ETFs
 go to ``gold_metals`` as their own row (it replaces any gold row for that
 year, so add physical gold back by hand), and arbitrage, liquid and debt funds
-go to ``debt_funds`` (``config.DEBT_FUND``). Pass ``--category`` to put everything in one
+and ETFs go to ``debt_funds`` (``config.DEBT_FUND``). Any other segment (F&O,
+currency, commodity) is refused: those aren't investments. Pass ``--category`` to put everything in one
 category (it must be one of ``config.yaml``'s categories). Each row's notes
 list what's in it, fund by fund. NET = gross buys − gross sells,
 rounded to the rupee, for rows whose ``trade_date`` falls in ``--year`` only —
@@ -52,11 +53,15 @@ REQUIRED_COLUMNS = ["symbol", "isin", "trade_date", "exchange", "segment", "seri
 # Zerodha's tradebook segment → this tracker's asset-class category.
 SEGMENT_CATEGORY = {"EQ": "indian_stocks", "MF": "mfs"}
 # Gold and silver are tracked as gold, whether bought as a mutual fund
-# ("NIPPON INDIA GOLD SAVINGS FUND") or as an exchange-traded fund on the stock
-# segment (GOLDBEES, GOLDCASE, SILVERIETF, GOLD1). The ETF pattern needs an ETF
-# suffix so a company like GOLDIAM stays a stock.
+# ("NIPPON INDIA GOLD SAVINGS FUND"), as an exchange-traded fund on the stock
+# segment (GOLDBEES, HDFCGOLD, SILVERIETF), or as a sovereign gold bond (SGB…).
+# An ETF is told from a company by its ISIN: fund units start with INF, shares
+# with INE, so GOLDIAM and SKYGOLD stay stocks. The suffix pattern is the
+# fallback for a file with no usable ISIN.
 GOLD_FUND = re.compile(r"\b(?:GOLD|SILVER)\b", re.IGNORECASE)
 GOLD_ETF = re.compile(r"^[A-Z]*(?:GOLD|SILVER)(?:BEES|CASE|IETF|ETF|1)$")
+GOLD_ETF_NAME = r"GOLD|SILV"  # TATSILV, SILVRETF
+DEBT_ETF_NAME = r"LIQUID|GILT|GSEC|BOND|EBBETF|SDL"
 
 
 def read_tradebook(csv_path: Path) -> pd.DataFrame:
@@ -109,6 +114,11 @@ def detect_category(df_in_year: pd.DataFrame, override: str | None,
 
     segments = set(df_in_year["segment"].dropna().astype(str).str.strip().str.upper())
     mapped = {SEGMENT_CATEGORY[s] for s in segments if s in SEGMENT_CATEGORY}
+    unknown = sorted(segments - set(SEGMENT_CATEGORY))
+    if mapped and unknown:
+        raise ValueError(
+            f"the file also has fills from segment(s) {unknown}, which aren't investments; remove them first"
+        )
     if len(mapped) == 1:
         return mapped.pop()
     if not mapped:
@@ -126,13 +136,14 @@ def split_by_category(in_year: pd.DataFrame, override: str | None,
 
     With ``override`` everything goes to that one category. Otherwise gold and
     silver funds and ETFs go to ``gold_metals``, arbitrage, liquid and debt
-    funds to ``debt_funds`` (when it's a known category), and the rest is
-    auto-detected by ``detect_category``.
+    funds and ETFs to ``debt_funds`` (when it's a known category), and the rest
+    is auto-detected by ``detect_category``.
     """
     if override is not None:
         return {detect_category(in_year, override, known_categories): in_year}
     segment = in_year["segment"].astype(str).str.strip().str.upper()
     symbol = in_year["symbol"].astype(str).str.strip().str.upper()
+    etf = (segment == "EQ") & in_year["isin"].astype(str).str.strip().str.upper().str.startswith("INF")
     rest = pd.Series(True, index=in_year.index)
     parts = {}
 
@@ -144,8 +155,10 @@ def split_by_category(in_year: pd.DataFrame, override: str | None,
             rest = rest & ~mask
 
     take("gold_metals", ((segment == "MF") & symbol.str.contains(GOLD_FUND))
-         | ((segment == "EQ") & symbol.str.match(GOLD_ETF)))
-    take("debt_funds", (segment == "MF") & symbol.str.contains(DEBT_FUND))
+         | ((segment == "EQ") & (symbol.str.match(GOLD_ETF) | symbol.str.startswith("SGB")))
+         | (etf & symbol.str.contains(GOLD_ETF_NAME)))
+    take("debt_funds", ((segment == "MF") & symbol.str.contains(DEBT_FUND))
+         | (etf & symbol.str.contains(DEBT_ETF_NAME)))
     if rest.any():
         parts[detect_category(in_year[rest], None, known_categories)] = in_year[rest]
     return parts

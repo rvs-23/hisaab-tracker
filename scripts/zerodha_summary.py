@@ -6,7 +6,7 @@ with ``import_tradebook.py``).
 
 Takes Console → Reports → Tradebook CSV exports. Equity and mutual-fund
 files can be mixed, and overlapping date ranges are fine: fills are
-de-duplicated on ``trade_id`` when the column is present.
+de-duplicated on ``trade_id``, date and exchange when the columns are present.
 
 Usage::
 
@@ -61,8 +61,10 @@ def load_tradebooks(paths: list[Path]) -> tuple[pd.DataFrame, int]:
     before = len(df)
     if "trade_id" in df.columns:
         # Only fills with a trade_id can be matched across files; blank ids
-        # would otherwise all count as one fill.
-        dup = df.duplicated(subset=["trade_id", "segment", "symbol", "trade_type"])
+        # would otherwise all count as one fill. An id is unique per exchange
+        # and day only, so both are part of the match.
+        same = ["trade_id", "trade_date", "exchange", "segment", "symbol", "trade_type"]
+        dup = df.duplicated(subset=[c for c in same if c in df.columns])
         df = df[~(df["trade_id"].notna() & dup)]
     dropped = before - len(df)
     df["date"] = pd.to_datetime(df["trade_date"]).dt.date

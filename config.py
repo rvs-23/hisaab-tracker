@@ -104,5 +104,7 @@ CATEGORY_SHORT = {
 
 # Mutual funds that hold safe money rather than shares (2026-11-02). The
 # tradebook importer files these under debt_funds instead of mfs.
-DEBT_FUND = (r"\b(?:ARBITRAGE|LIQUID|OVERNIGHT|MONEY MARKET|ULTRA SHORT|SHORT DURATION|"
-             r"LOW DURATION|CORPORATE BOND|BANKING (?:AND|&) PSU|GILT|DYNAMIC BOND)\b")
+# "Equity savings" and "tax savings" funds hold shares, so they don't count.
+DEBT_FUND = (r"\b(?:ARBITRAGE|LIQUID|OVERNIGHT|MONEY MARKET|DEBT|BOND|GILT|DURATION|ULTRA SHORT|"
+             r"SHORT TERM|FLOATING RATE|FLOATER|CREDIT RISK|BANKING (?:AND|&) PSU|"
+             r"(?<!EQUITY )(?<!TAX )SAVINGS FUND)\b")
